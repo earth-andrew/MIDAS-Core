@@ -8,7 +8,7 @@ else
 end
 
 %define remittance costs based on these locations
-[remittanceFee, remittanceRate ] = createRemittanceCosts(locations, modelParameters.remitRate);
+[remittanceFee, remittanceRate ] = createRemittanceCosts(locations, mapParameters);
 
 %establish population density and likelihood of agent locations
 [locationLikelihood, genderLikelihood, ageLikelihood, survivalRate, fertilityRate, ageDiscountRateFactor, agePointsPopulation, agePointsSurvival, agePointsFertility, agePointsPref] = buildDemography(modelParameters, locations);
@@ -52,6 +52,20 @@ utilityVariables.utilityPrereqs = utilityPrereqs;
 utilityVariables.nExpected = nExpected;
 utilityVariables.hardSlotCountYN = hardSlotCountYN;
 utilityVariables.hasOpenSlots = false(size(hardSlotCountYN));
+
+%(Step 2, D5) which livelihoods exist where: all, unless
+%modelParameters.layerUnavailable lists [location layer] pairs. An
+%unavailable livelihood pays nothing there and is never offered there.
+utilityVariables.layerAvailable = true(size(utilityHistory, 1), size(utilityHistory, 2));
+if isfield(modelParameters, 'layerUnavailable') && ~isempty(modelParameters.layerUnavailable)
+    for indexU = 1:size(modelParameters.layerUnavailable, 1)
+        u = modelParameters.layerUnavailable(indexU, :);
+        utilityVariables.layerAvailable(u(1), u(2)) = false;
+        utilityVariables.utilityBaseLayers(u(1), u(2), :) = 0;
+    end
+end
+%(Step 6b, D11) payout quarters and the effort each payout needs
+utilityVariables = seasonalSetup(utilityVariables, modelParameters);
 
 
 %create agents and randomly allocate them to 'cities' - the term we use

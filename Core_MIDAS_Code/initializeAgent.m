@@ -17,19 +17,68 @@ pInteract = min(1,max(0,agentParameters.interactMean + randn() * agentParameters
 pMeetNew = min(1,max(0,agentParameters.meetNewMean + randn() * agentParameters.meetNewSD));
 pAddFitElement = min(1,max(0,agentParameters.probAddFitElementMean + randn() * agentParameters.probAddFitElementSD));
 pRandomLearn = min(1,max(0,agentParameters.randomLearnMean + randn() * agentParameters.randomLearnSD));
-countRandomLearn = min(1,max(0,round(agentParameters.randomLearnCountMean + randn() * agentParameters.randomLearnCountSD)));
+countRandomLearn = max(1,round(agentParameters.randomLearnCountMean + randn() * agentParameters.randomLearnCountSD)); %at least 1 (Step 1c: was min(1,...), which capped it at 1)
 pChoose = min(1,max(0,agentParameters.chooseMean + randn() * agentParameters.chooseSD));
-rValue = max(0,agentParameters.rValueMean + randn() * agentParameters.rValueSD);
+%rValue sets the curvature of the prospect-theory value function used in
+%choosePortfolio, with exponent 1 - rValue. That function needs an exponent
+%in (0, 1], so rValue is drawn from a normal distribution truncated to
+%[0, 1 - epsilon] (values outside are redrawn, not clamped)
+if isfield(agentParameters, 'rValueEpsilon')
+    rValueMax = 1 - agentParameters.rValueEpsilon;
+else
+    rValueMax = 0.99;
+end
+if agentParameters.rValueSD <= 0
+    rValue = min(max(agentParameters.rValueMean, 0), rValueMax);
+else
+    rValue = agentParameters.rValueMean + randn() * agentParameters.rValueSD;
+    while rValue < 0 || rValue > rValueMax
+        rValue = agentParameters.rValueMean + randn() * agentParameters.rValueSD;
+    end
+end
 discountRate = max(0, agentParameters.discountRateMean + randn() * agentParameters.discountRateSD);
 prospectLoss = -max(0, agentParameters.prospectLossMean + randn() * agentParameters.prospectLossSD);
+%loss curvature (beta in prospectValue). NaN, the default, ties it to the
+%gain curvature 1 - rValue, as MIDAS always did. Drawn only when set, so
+%runs that don't use it draw the same random numbers as before
+lossCurvature = NaN;
+if isfield(agentParameters, 'lossCurvatureMean') && ~isnan(agentParameters.lossCurvatureMean)
+    lossCurvature = agentParameters.lossCurvatureMean;
+    if isfield(agentParameters, 'lossCurvatureSD') && agentParameters.lossCurvatureSD > 0
+        lossCurvature = lossCurvature + randn() * agentParameters.lossCurvatureSD;
+    end
+    lossCurvature = min(1, max(0.01, lossCurvature));
+end
 pGetLayer_informed = min(1,max(0,agentParameters.informedExpectedProbJoinLayerMean + randn() * agentParameters.informedExpectedProbJoinLayerSD));
 pGetLayer_uninformed = min(1,max(0,agentParameters.uninformedMaxExpectedProbJoinLayerMean + randn() * agentParameters.uninformedMaxExpectedProbJoinLayerSD));
 fDecay = min(1,max(0,agentParameters.expectationDecayMean + randn() * agentParameters.expectationDecaySD));
 
 placeAttachment = min(1,max(0,agentParameters.placeAttachmentMean + randn() * agentParameters.placeAttachmentSD));
+
+%(Step 2) how an agent values an aspiration across the places it knows:
+%1 = at the best place ('dreamer'), 0 = the average over places
+%('practical'). No random draw when the SD is 0, so the default leaves
+%every other draw as it was.
+if ~isfield(agentParameters, 'aspirationOptimismMean'), agentParameters.aspirationOptimismMean = 1; end
+if ~isfield(agentParameters, 'aspirationOptimismSD'), agentParameters.aspirationOptimismSD = 0; end
+if agentParameters.aspirationOptimismSD > 0
+    aspirationOptimism = min(1, max(0, agentParameters.aspirationOptimismMean + randn() * agentParameters.aspirationOptimismSD));
+else
+    aspirationOptimism = min(1, max(0, agentParameters.aspirationOptimismMean));
+end
 placeAttachmentGrow = min(1,max(0,agentParameters.placeAttachmentGrowMean + randn() * agentParameters.placeAttachmentGrowSD));
 placeAttachmentDecay = min(1,max(0,agentParameters.placeAttachmentDecayMean + randn() * agentParameters.placeAttachmentDecaySD));
 initialPlaceAttachment = min(1,max(0,agentParameters.initialPlaceAttachmentMean + randn() * agentParameters.initialPlaceAttachmentSD));
+%(Step 10) worth of being fully at home per quarter (exposure model of
+%place attachment). No random draw when the SD is 0, so the default leaves
+%every other draw as it was.
+if ~isfield(agentParameters, 'homeValueMean'), agentParameters.homeValueMean = 0; end
+if ~isfield(agentParameters, 'homeValueSD'), agentParameters.homeValueSD = 0; end
+if agentParameters.homeValueSD > 0
+    homeValue = max(0, agentParameters.homeValueMean + randn() * agentParameters.homeValueSD);
+else
+    homeValue = max(0, agentParameters.homeValueMean);
+end
 
 
 %bList has elements corresponding to each kind of utility layer present
@@ -44,6 +93,8 @@ end
 
 newAgent.accessCodesPaid = agentParameters.init_accessCodesPaid;
 newAgent.knowsIncomeLocation = agentParameters.init_knowsIncomeLocation;
+newAgent.effortAccrued = zeros(size(agentParameters.init_knowsIncomeLocation));   %(Step 6b, D11)
+newAgent.recentLocationsLeft = zeros(0, 2);   %(Step 6b, M11)
 newAgent.scratch = sparse(agentParameters.init_incomeLayersHistory(:));
 newAgent.incomeLayersHistory = agentParameters.init_incomeLayersHistory;
 newAgent.overlap = agentParameters.init_incomeLayersHistory;
@@ -67,6 +118,10 @@ newAgent.placeAttachmentGrow = placeAttachmentGrow; %agent-specific place attach
 newAgent.placeAttachmentDecay = placeAttachmentDecay; %agent-specific place attachment decay rate
 newAgent.currentPlaceAttachment = initialPlaceAttachment * ones(size(utilityVariables.utilityBaseLayers,1),1); %attachment to each place
 newAgent.currentPAScaler = zeros(size(utilityVariables.utilityBaseLayers,1),1); %scaled utility by place, based on PA
+newAgent.homeValue = homeValue;   %(Step 10)
+newAgent.attachmentStarted = false;
+newAgent.optionLog = zeros(0, 7);   %(Step 12, measurement)
+newAgent.lastOptions = [];   %(Step 10) updateAttachment sets the starting attachment at the agent's place
 
 newAgent.numRandomLocation = numRandomLocation;
 newAgent.numRandomPortfolio = numRandomPortfolio;
@@ -95,8 +150,10 @@ newAgent.numPeriodsEvaluate = numPeriodsEvaluate;
 newAgent.numPeriodsMemory = numPeriodsMemory;
 newAgent.discountRate = discountRate;
 newAgent.rValue = rValue;
+newAgent.aspirationOptimism = aspirationOptimism;
 newAgent.bList = bList;
 newAgent.prospectLoss = prospectLoss;
+newAgent.lossCurvature = lossCurvature;
 newAgent.age = age;
 newAgent.gender = gender;
 end

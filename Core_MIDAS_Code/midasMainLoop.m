@@ -14,12 +14,16 @@ numLocations = size(mapVariables.locations,1);
 numLayers = size(utilityVariables.utilityLayerFunctions,1);
 
 sizeArray = size(utilityVariables.utilityHistory);
+if ~isfield(modelParameters, 'randomLearnMaxLength'), modelParameters.randomLearnMaxLength = 6; end
+earnedSeasonal = isfield(modelParameters, 'earnedSeasonalIncome') && modelParameters.earnedSeasonalIncome > 0;   %(Step 6b, D11)
+debugOn = isfield(modelParameters, 'debugChecks') && modelParameters.debugChecks > 0;
 
 %create any other outcome variables of interest
 countAgentsPerLayer = zeros(numLocations, numLayers, modelParameters.timeSteps);
 averageExpectedOpening = countAgentsPerLayer;
 averageWealth = zeros(modelParameters.timeSteps ,1);
 migrations = zeros(modelParameters.timeSteps,1);
+population = zeros(numLocations, modelParameters.timeSteps);
 outMigrations = zeros(numLocations, modelParameters.timeSteps);
 inMigrations = zeros(numLocations, modelParameters.timeSteps);
 migrationMatrix = zeros(numLocations,numLocations,modelParameters.timeSteps);
@@ -30,11 +34,24 @@ aspirationHistory = zeros(numLayers, modelParameters.timeSteps);
 
 %create a list of shared layers, for use in choosing new link
 agentLayers = zeros(length(agentList),size(utilityVariables.utilityLayerFunctions,1));
-agentLayers(:) = vertcat(agentList.currentPortfolio);
+
+for indexA = 1:length(agentList)   %(Step 1c) layers held now; plans carry duration and fidelity columns
+    agentLayers(indexA,:) = agentList(indexA).currentPortfolio(1,1:size(agentLayers,2));
+end
+
 
 agentLocations = ones(1,length(agentList));
 agentLocations(aliveList) = [agentList(aliveList).matrixLocation];
 
+%optional invariant checks (modelParameters.debugChecks: 0 off, 1 count, 2 stop)
+debugChecks = isfield(modelParameters,'debugChecks') && modelParameters.debugChecks > 0;
+if debugChecks
+    checkModes = {'log','stop'};
+    invariantLog('reset', modelParameters.timeSteps, checkModes{min(2, modelParameters.debugChecks)});
+    checkState = struct();
+end
+
+aspState = struct();   %(Step 12)
 for indexT = 1:modelParameters.timeSteps
     
     %update the social network links ... cap any that swelled above 1 in
@@ -43,10 +60,32 @@ for indexT = 1:modelParameters.timeSteps
     mapVariables.network(mapVariables.network ~= 0) = max(0,mapVariables.network(mapVariables.network ~= 0) - networkParameters.decayPerStep);
         
     livingAgents = agentList(aliveList);
+
+    %(Step 6, D7) live occupancy of each livelihood at each place, kept up to
+    %date as agents die, are born and decide during this quarter; entry to
+    %capped livelihoods checks it (choosePortfolio), while expectations of
+    %openings stay based on last quarter
+    utilityVariables.liveCount = zeros(numLocations, numLayers);
+    for indexA = 1:length(livingAgents)
+        utilityVariables.liveCount(livingAgents(indexA).matrixLocation, :) = utilityVariables.liveCount(livingAgents(indexA).matrixLocation, :) + ...
+            logical(livingAgents(indexA).currentPortfolio(1, 1:numLayers));
+    end
     currentRandOrder = randperm(length(livingAgents));
 
+    %(Step 10) social part of place-attachment exposure: each living agent's
+    %share of tie strength at each place, from where everyone is at the
+    %start of the quarter (only when the exposure model has w_s > 0)
+    tieShares = [];
+    if attachmentModelIs(modelParameters, 'exposure') && isfield(modelParameters, 'socialAttachmentWeight') && modelParameters.socialAttachmentWeight > 0
+        livingIds = [livingAgents.id];
+        tieShares = placeTieShares(mapVariables.network, livingIds, [livingAgents.matrixLocation], numLocations);
+        tieRow = zeros(1, max(livingIds));
+        tieRow(livingIds) = 1:numel(livingIds);
+    end
+
     %Update average utilities for aspirational portfolios
-    utilityVariables.aspirations = aspirationalPortfolio(utilityVariables.utilityBaseLayers(:,:,indexT), modelParameters.samplePortfolios, utilityVariables.utilityPrereqs, utilityVariables.utilityTimeConstraints);
+    %(aspirations are valued from each agent's own forecast in
+    %choosePortfolio, so no population-wide aspiration values are needed)
         
     %update agent age, information and preferences, looping across agents
     for indexA = 1:length(currentRandOrder)        
@@ -68,6 +107,7 @@ for indexT = 1:modelParameters.timeSteps
             mapVariables.network([currentAgent.network(:).id],currentAgent.id) = 0;
             currentAgent.TOD = indexT;
             aliveList(currentAgent.id) = false;
+            utilityVariables.liveCount(currentAgent.matrixLocation, :) = utilityVariables.liveCount(currentAgent.matrixLocation, :) - currentPortfolio;   %(D7)
             continue;
         end
         
@@ -89,7 +129,18 @@ for indexT = 1:modelParameters.timeSteps
         currentAgent.timeProbOpeningUpdated(currentAgent.matrixLocation,currentPortfolio) = indexT;
  
         %Update place attachment for all places for this agent
-        currentAgent = updatePlaceAttachment(currentAgent, mapVariables.distanceMatrix_scaled);
+        %(Step 10) exposure model when on; otherwise the original update
+        %(which only feeds the legacy scaler, so it changes nothing when
+        %attachment is off)
+        if attachmentModelIs(modelParameters, 'exposure')
+            if isempty(tieShares)
+                currentAgent = updateAttachment(currentAgent, [], modelParameters);
+            else
+                currentAgent = updateAttachment(currentAgent, tieShares(tieRow(currentAgent.id), :)', modelParameters);
+            end
+        else
+            currentAgent = updatePlaceAttachment(currentAgent, mapVariables.distanceMatrix_scaled);
+        end
 
         %draw number to see if (for female agents) agent gives birth
         if(currentAgent.gender == 2 && currentAgent.age >= modelParameters.ageDecision)
@@ -116,13 +167,14 @@ for indexT = 1:modelParameters.timeSteps
                 currentAgent.lastIntendedShareIn(end+1) = 0;
                 
                 newBaby = assignInitialLayers(newBaby, utilityVariables, indexT, modelParameters);
+                utilityVariables.liveCount(newBaby.matrixLocation, :) = utilityVariables.liveCount(newBaby.matrixLocation, :) + logical(newBaby.currentPortfolio(1, 1:numLayers));   %(D7)
                 
                 mapVariables.network(newBaby.id, currentAgent.id) = 1;
                 mapVariables.network(currentAgent.id, newBaby.id) = 1;
                 aliveList(newBaby.id) = true;
                                 
                 %update this line in the array used to choose new links
-                agentLayers(newBaby.id,:) = newBaby.currentPortfolio;
+                agentLayers(newBaby.id,:) = newBaby.currentPortfolio(1,1:size(agentLayers,2)); %(Step 1c) plans carry duration and fidelity columns
                 agentLocations(newBaby.id) = newBaby.matrixLocation;
                 
             end
@@ -139,7 +191,17 @@ for indexT = 1:modelParameters.timeSteps
             %network matrix around can be costly
             
             %create a list of 'shared weighted connections' with other agents;
-            connectionsWeight = mapVariables.network(currentAgent.id,1:length(agentList))*mapVariables.network(1:length(agentList), 1:length(agentList));
+            %(speed, 24 Nov 2026) multiply by the network itself when it is
+            %exactly the size of the agent list (it is preallocated to match):
+            %indexing it as network(1:n, 1:n) copied the whole sparse matrix
+            %at every meeting, so the cost grew with population squared.
+            %Same arithmetic, same result.
+            nAgentsAll = length(agentList);
+            if size(mapVariables.network, 1) == nAgentsAll && size(mapVariables.network, 2) == nAgentsAll
+                connectionsWeight = mapVariables.network(currentAgent.id, :) * mapVariables.network;
+            else
+                connectionsWeight = mapVariables.network(currentAgent.id,1:nAgentsAll)*mapVariables.network(1:nAgentsAll, 1:nAgentsAll);
+            end
             %connectionsWeight = mapVariables.network(currentAgent.id,[livingAgents.id])*mapVariables.network([livingAgents.id], [livingAgents.id]);
             
             %make a list of existing connections and dead agents, who
@@ -214,7 +276,20 @@ for indexT = 1:modelParameters.timeSteps
         %draw number to see if agent learns anything randomly new about
         %income in the world around it
         if(rand() < currentAgent.pRandomLearn && currentAgent.age >= modelParameters.ageLearn)
-            currentAgent.incomeLayersHistory(randperm(prod([sizeArray(1:2) indexT]),currentAgent.countRandomLearn)) = true;
+            %each draw reveals a run of consecutive past quarters of one
+            %layer at one location, ending at a random quarter, of random
+            %length 1..randomLearnMaxLength (so a run can show a whole
+            %cycle, seasons included, rather than one isolated quarter)
+            for indexR = 1:currentAgent.countRandomLearn
+                learnedLoc = randi(sizeArray(1));
+                learnedLayer = randi(sizeArray(2));
+                runEnd = randi(indexT);
+                runLength = randi(max(1, modelParameters.randomLearnMaxLength));
+                currentAgent.incomeLayersHistory(learnedLoc, learnedLayer, max(1, runEnd - runLength + 1):runEnd) = true;
+                %(Step 1c) what's learned at random can be acted on, as with
+                %what's learned from network partners
+                currentAgent.knowsIncomeLocation(learnedLoc, learnedLayer) = true;
+            end
             temp = randperm(prod(size(utilityVariables.hasOpenSlots)), currentAgent.countRandomLearn);
             currentAgent.heardOpening(temp) = utilityVariables.hasOpenSlots(temp);
             currentAgent.timeProbOpeningUpdated(temp) = indexT;
@@ -226,7 +301,7 @@ for indexT = 1:modelParameters.timeSteps
         %% 
 
         if(rand() < currentAgent.pChoose && indexT > modelParameters.spinupTime && currentAgent.age >= modelParameters.ageDecision)
-            [currentAgent, moved] = choosePortfolio(currentAgent, utilityVariables, indexT, modelParameters, mapParameters, demographicVariables, mapVariables);
+            [currentAgent, moved, utilityVariables] = choosePortfolio(currentAgent, utilityVariables, indexT, modelParameters, mapParameters, demographicVariables, mapVariables);   %(D7) returns the live counts
 
             %fprintf(['Agent ' num2str(indexA) ' considered options.\n']);
             currentAgent.agentPortfolioHistory{indexT} = currentAgent.currentPortfolio;
@@ -260,8 +335,38 @@ for indexT = 1:modelParameters.timeSteps
             currentPortfolio = logical(livingAgents(indexA).currentPortfolio(1,1:size(utilityVariables.utilityHistory,2)));
             countAgentsPerLayer(agentCityIndex(indexA), currentPortfolio, indexT) = countAgentsPerLayer(agentCityIndex(indexA), currentPortfolio, indexT) + 1;
         end
-        
-        utilityVariables = updateHistory(utilityVariables, modelParameters, indexT, countAgentsPerLayer);
+
+        %(Step 6b, D11) seasonal income has to be earned: effort accrues
+        %while a seasonal livelihood is held at a place, and a payout pays
+        %the share of its season's effort the agent put in there. Crowding
+        %at a payout counts holders by that share, so harvest-only visitors
+        %don't crowd out those who did the work
+        numLayersHere = size(utilityVariables.utilityHistory,2);
+        earnedShare = ones(length(livingAgents), numLayersHere);
+        congestionCounts = countAgentsPerLayer;
+        if earnedSeasonal
+            quarterNow = mod(indexT - 1, modelParameters.cycleLength) + 1;
+            paysNow = utilityVariables.seasonalLayer & utilityVariables.payoffPattern(:, quarterNow)';
+            congestionCounts(:, paysNow, indexT) = 0;
+            for indexA = 1:length(livingAgents)
+                currentAgent = livingAgents(indexA);
+                held = logical(currentAgent.currentPortfolio(1,1:numLayersHere));
+                loc = currentAgent.matrixLocation;
+                earnedShare(indexA, :) = accrueSeason(currentAgent, utilityVariables, held, loc, quarterNow);
+                for indexL = find(paysNow)
+                    if held(indexL)
+                        congestionCounts(loc, indexL, indexT) = congestionCounts(loc, indexL, indexT) + earnedShare(indexA, indexL);
+                        if debugOn
+                            invariantLog('add', 'seasonPayouts', 1);
+                            invariantLog('add', 'seasonPayoutsUnearned', double(earnedShare(indexA, indexL) == 0));
+                            invariantLog('add', 'seasonPayoutsPartial', double(earnedShare(indexA, indexL) > 0 && earnedShare(indexA, indexL) < 1));
+                        end
+                    end
+                end
+            end
+        end
+
+        utilityVariables = updateHistory(utilityVariables, modelParameters, indexT, congestionCounts);
        
         %make payments and transfers as appropriate to all agents, and
         %update knowledge
@@ -270,7 +375,8 @@ for indexT = 1:modelParameters.timeSteps
             currentPortfolio = logical(currentAgent.currentPortfolio(1,1:size(utilityVariables.utilityHistory,2)));
             %find out how much the current agent made, from each layer, and
             %update their knowledge
-            newIncome = sum(utilityVariables.utilityHistory(currentAgent.matrixLocation,logical(currentPortfolio .* utilityVariables.incomeForms'), indexT),'all');
+            incomeLayers = logical(currentPortfolio .* utilityVariables.incomeForms');
+            newIncome = sum(reshape(utilityVariables.utilityHistory(currentAgent.matrixLocation, incomeLayers, indexT), 1, []) .* earnedShare(indexA, incomeLayers));   %(Step 6b) seasonal payouts scaled by the effort share; 1 otherwise
         
             currentAgent.incomeHistory(indexT) = newIncome;
             
@@ -282,13 +388,21 @@ for indexT = 1:modelParameters.timeSteps
             
             currentAgent.incomeLayersHistory(currentAgent.matrixLocation,currentPortfolio,indexT) = true;
             currentAgent.knowsIncomeLocation(currentAgent.matrixLocation, currentPortfolio) = true;
+            currentAgent = gainExperience(currentAgent, utilityVariables, modelParameters, indexT); %(Step 2, M2)
             
             
-            %estimate the gross intention of sharing out across network
-            amountToShare = newIncome * currentAgent.incomeShareFraction;
+            %estimate the gross intention of sharing out across network:
+            %(Step 7b, D10) a share of what is left above subsistence
+            need = subsistenceNeed(currentAgent, currentAgent.matrixLocation, indexT, modelParameters);
+            [amountToShare, wealthChange] = settleIncome(newIncome, need, currentAgent.incomeShareFraction);
             networkStrengths = mapVariables.network(currentAgent.id, [currentAgent.network(:).id]);
 
             potentialAmounts = (networkStrengths ./ sum(networkStrengths)) * amountToShare;
+            %(Step 2, M14) when every link has decayed to 0 strength, or there's
+            %nothing to share, share nothing (0/0 here made wealth NaN for good)
+            if ~(sum(networkStrengths) > 0) || ~(amountToShare > 0)
+                potentialAmounts = zeros(size(networkStrengths));
+            end
             
             %calculate costs associated with those shares
             remittanceFee = mapVariables.remittanceFee(currentAgent.matrixLocation, [currentAgent.network(:).matrixLocation]);
@@ -298,9 +412,11 @@ for indexT = 1:modelParameters.timeSteps
             %discard any potential transfers that exceed agent's threshold
             %for costs (i.e., agent stops making transfers if the
             %transaction costs are too much of the overall cost)
-            feasibleTransfers = remittanceCost ./ potentialAmounts < currentAgent.shareCostThreshold;
-            actualAmounts = (potentialAmounts - remittanceCost) .* feasibleTransfers;
-            actualPayments = potentialAmounts .* feasibleTransfers;
+            feasibleTransfers = potentialAmounts > 0 & remittanceCost ./ potentialAmounts < currentAgent.shareCostThreshold;
+            actualAmounts = zeros(size(potentialAmounts));
+            actualPayments = zeros(size(potentialAmounts));
+            actualAmounts(feasibleTransfers) = potentialAmounts(feasibleTransfers) - remittanceCost(feasibleTransfers);
+            actualPayments(feasibleTransfers) = potentialAmounts(feasibleTransfers);
             
             %share across network and keep the rest
             for indexN = 1:size(currentAgent.network,2)
@@ -321,7 +437,7 @@ for indexT = 1:modelParameters.timeSteps
                     
                 end
             end
-            currentAgent.wealth = currentAgent.wealth + newIncome - sum(actualPayments);
+            currentAgent.wealth = currentAgent.wealth + wealthChange - sum(actualPayments);   %(Step 7b) income - need - shared out
             currentAgent.wealthHistory{indexT} = currentAgent.wealth;
         end
     end %if (mod(indexT, modelParameters.incomeInterval) == 0)
@@ -330,8 +446,17 @@ for indexT = 1:modelParameters.timeSteps
     %update the system-wide record of whether a layer has open slots or not
     utilityVariables.hasOpenSlots = countAgentsPerLayer(:,:,indexT) < utilityVariables.nExpected & utilityVariables.hardSlotCountYN | ~utilityVariables.hardSlotCountYN;
 
+    %(Step 12, measurement only) aspirations taken up, achieved, abandoned
+    if isfield(modelParameters, 'logAgentPaths') && modelParameters.logAgentPaths > 0
+        aspState = trackAspirations(agentList(aliveList), indexT, aspState, modelParameters);
+    end
+    if debugChecks
+        checkState = checkInvariants(agentList(aliveList), utilityVariables, modelParameters, indexT, checkState);
+        invariantLog('flush', indexT);
+    end
+
     %update our time path of trapped agents
-    trappedHistory([agentList(:).trapped] > 0,indexT) = 1;
+    trappedHistory(aliveList([agentList(aliveList).trapped] > 0),indexT) = 1; %(Step 2) living agents only; dead ones stayed counted
     %Count number of agents with aspiration for each layer in time T
    
     if (modelParameters.visualizeYN & mod(indexT, modelParameters.visualizeInterval) == 0)
@@ -350,7 +475,7 @@ for indexT = 1:modelParameters.timeSteps
 
     end
     
-    averageWealth(indexT) = mean([livingAgents(:).wealth],'omitnan');
+    averageWealth(indexT) = mean([livingAgents(:).wealth]);   %(Step 4, F10) no 'omitnan': a NaN would show here
     temp = reshape(cell2mat({livingAgents.expectedProbOpening}), size(livingAgents(1).expectedProbOpening, 1), size(livingAgents(1).expectedProbOpening,2), length(livingAgents));
     averageExpectedOpening(:,:,indexT) = mean(temp,3);
     clear temp;
@@ -374,6 +499,7 @@ for indexT = 1:modelParameters.timeSteps
     %%update portfolioHistory
     for indexJ = 1:numLocations
        portfolioHistory{indexJ, indexT} = {(agentList([agentList.matrixLocation] == indexJ).currentPortfolio)};
+       population(indexJ, indexT) = sum([agentList.matrixLocation] == indexJ);
     end
 end %for indexT = 1:modelParameters.timeSteps
 
@@ -381,15 +507,25 @@ end %for indexT = 1:modelParameters.timeSteps
 outputs.averageWealth = averageWealth;
 outputs.countAgentsPerLayer = countAgentsPerLayer;
 outputs.migrations = migrations;
-outputs.locations = mapVariables.locations;
+outputs.mapVariables = mapVariables;
 outputs.inMigrations = inMigrations;
 outputs.outMigrations = outMigrations;
 outputs.migrationMatrix = migrationMatrix;
 outputs.averageExpectedOpening = averageExpectedOpening;
 outputs.utilityHistory = utilityVariables.utilityHistory;
 outputs.portfolioHistory = portfolioHistory;
+outputs.population = population;
 outputs.trappedHistory = trappedHistory;
 outputs.aspirationHistory = aspirationHistory;
+if isfield(modelParameters, 'logAgentPaths') && modelParameters.logAgentPaths > 0   %(Step 12)
+    outputs.aspirationLog = finishAspirationLog(aspState, modelParameters.timeSteps);
+end
+if debugChecks
+    outputs.checks = invariantLog('get');
+    outputs.checks.nExpected = utilityVariables.nExpected;
+    outputs.checks.hardSlotCountYN = utilityVariables.hardSlotCountYN;
+end
+
 
 agentList = agentList(1:agentParameters.currentID-1);
 agentSummary = table([agentList(:).id]','VariableNames',{'id'});
@@ -425,6 +561,7 @@ tempConsideredHistory = cell(length(agentList),1);
 tempTraining = cell(length(agentList),1);
 tempExperience = cell(length(agentList),1);
 tempDiploma = cell(length(agentList),1);
+tempOptionLog = cell(length(agentList),1);
 
 for indexI = 1:length(agentList)
     tempCurrentPortfolio{indexI} = agentList(indexI).currentPortfolio;
@@ -438,6 +575,7 @@ for indexI = 1:length(agentList)
     tempWealthHistory{indexI} = agentList(indexI).wealthHistory;
     tempIncomeHistory{indexI} = agentList(indexI).incomeHistory;
     tempDiploma{indexI} = agentList(indexI).diploma;
+    tempOptionLog{indexI} = agentList(indexI).optionLog;   %(Step 12)
     try
     tempNetwork{indexI} = [agentList(indexI).network(:).id];
     catch
@@ -460,6 +598,7 @@ agentSummary.experience = tempExperience;
 agentSummary.wealthHistory = tempWealthHistory;
 agentSummary.incomeHistory = tempIncomeHistory;
 agentSummary.diploma = tempDiploma;
+agentSummary.optionLog = tempOptionLog;   %(Step 12, measurement)
 
 outputs.agentSummary = agentSummary;
 

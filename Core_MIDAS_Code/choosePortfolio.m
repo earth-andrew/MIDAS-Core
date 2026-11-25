@@ -1,4 +1,4 @@
-function [ agent, moved ] = choosePortfolio( agent, utilityVariables, currentT, modelParameters, mapParameters, demographicVariables, mapVariables )
+function [ agent, moved, utilityVariables ] = choosePortfolio( agent, utilityVariables, currentT, modelParameters, mapParameters, demographicVariables, mapVariables )
 %To-DO: Figure out AspirationSet and also why if-else statement around line
 %434 doesn't prevent empty portfolio Sets
 
@@ -67,12 +67,26 @@ totalPortfoliosCreated = 0; %Number of sample portfolios created through createP
 %matrixLocation is the identifier for the location's index in the location
 %vector, so that it can be used directly to index selected locations
 currentLocation = agent.matrixLocation;
+earnedSeasonal = isfield(modelParameters, 'earnedSeasonalIncome') && modelParameters.earnedSeasonalIncome > 0;   %(Step 6b, D11)
+logPaths = isfield(modelParameters, 'logAgentPaths') && modelParameters.logAgentPaths > 0;   %(Step 12, measurement only)
+optStats = [];
 [sortedLocations,sortedIndex] = sortrows(agent.bestPortfolioValues,-1);
 sortedIndex = sortedIndex(sortedLocations > 0);
 bestLocations = sortedIndex(1:min(length(sortedIndex),agent.numBestLocation));
 otherRandomLocations = find(any(agent.knowsIncomeLocation,2));
 randomLocations = otherRandomLocations(randperm(length(otherRandomLocations),min(length(otherRandomLocations),agent.numRandomLocation)));
 locationList = [currentLocation; bestLocations; randomLocations];
+%(Step 6b, M11) anchor locations: keep in view the places the agent left
+%most recently where it has paid access costs or put in effort this
+%season, so it can come back for the work quarters (bestPortfolioValues
+%only keeps places valued above zero, which home often isn't); see
+%anchorLocations
+locationList = [locationList; anchorLocations(agent, locationList, utilityVariables, modelParameters)];
+%(Step 2) keep the place the agent's aspiration points to in view, so a
+%reachable aspiration is tried there for real (trainingTracker offers it)
+if agent.currentPlan(end).isAspiration && isfinite(agent.currentPlan(end).location)
+    locationList = [locationList; agent.currentPlan(end).location];
+end
 
 %remove duplicates
 [bSort,iSort] = sort(locationList);
@@ -82,11 +96,6 @@ locationList = locationList(iSort([true; diff(bSort)>0]),:);
 %location
 totalNumPortfolios = agent.numBestPortfolio + agent.numRandomPortfolio;
 
-%since we will try to match historical data to the appropriate season,
-%create labels for what part of the cycle our historical data and our
-%evaluation period are
-periodInCycleData = mod(1:currentT,modelParameters.cycleLength);
-periodInCycleEvaluation = mod(1:agent.numPeriodsEvaluate,modelParameters.cycleLength);
 
 %set up the discount and risk factors
 
@@ -96,7 +105,6 @@ periodInCycleEvaluation = mod(1:agent.numPeriodsEvaluate,modelParameters.cycleLe
 discountAgeScaling = interp1(demographicVariables.agePointsPref, demographicVariables.ageDiscountRateFactor, agent.age);
 
 discountFactor = 1./((1+agent.discountRate * discountAgeScaling).^(0:agent.numPeriodsEvaluate-1)');
-riskCoeff = 1 - agent.rValue;
 
 %initialize vectors to hold the best-case portfolios and values for each
 %location
@@ -106,10 +114,12 @@ locationAspiration = cell(length(locationList),1);
 locationFidelity = cell(length(locationList),1);
 locationAccessCodes = cell(length(locationList),1);
 locationMovingCosts = zeros(length(locationList),1);
+bestBlockedValue = -Inf(length(locationList),1);  %best unaffordable option in each location (F13)
 consideredPortfolioSet = []; %List of portfolios considered by agent across all locations in this time step
 
 %Update agent pre-requisites, with special function for education (to
 %account for minimum number of years needed)
+heldAtStart = logical(agent.currentPortfolio(1, 1:size(utilityVariables.utilityHistory,2)));   %(D7) what the agent held coming in
 [agent, backCastCount] = trainingTracker(agent, utilityVariables, modelParameters, backCastCount, currentT);
 
 %Check which layers are "selectable" based on agent prereqs
@@ -118,6 +128,38 @@ selectable = selectableFlag(utilityVariables.utilityPrereqs, utilityVariables.ut
 %for each location, find a good income portfolio - the current portfolio
 %(if this is home city), some other good portfolios from past searches, and
 %a few random new ones
+%the sharing in the agent expects from its network each quarter: what each
+%partner last intended to send, less remittance costs from the partner's
+%place to the agent's current place, counting only transfers whose cost
+%share is below the partner's threshold. It depends only on the agent, so
+%it is worked out once per decision (20 Nov: it was recomputed for every
+%candidate plan at every place, the costliest lines in choosePortfolio
+%after forecasting in large networks; same arithmetic, same result)
+expectedShareIn = 0;
+if ~isempty(agent.network)
+    potentialAmounts = agent.lastIntendedShareIn;
+    potentialAmounts(isnan(potentialAmounts)) = 0;
+    partnerPlaces = [agent.network(:).matrixLocation];
+    remittanceFee = mapVariables.remittanceFee(agent.matrixLocation, partnerPlaces);
+    remittanceRate = mapVariables.remittanceRate(agent.matrixLocation, partnerPlaces);
+    remittanceCost = remittanceFee + remittanceRate / 100 .* potentialAmounts;
+    feasibleTransfers = remittanceCost ./ potentialAmounts < [agent.network(:).shareCostThreshold];
+    expectedShareIn = sum((potentialAmounts - remittanceCost) .* feasibleTransfers);
+end
+forecastCache = cell(size(utilityVariables.utilityHistory,1), 1);   %(Step 2) one forecast per place per decision
+%aspirations are valued with a low-fidelity seasonal mean over all places
+%at once ('seasonalMean', the default; see aspirationForecast), built at
+%most once per decision, or with forecastIncome at each place ('full')
+seasonalMeanAspirations = isfield(modelParameters, 'aspirationForecastMethod') && strcmpi(modelParameters.aspirationForecastMethod, 'seasonalMean');
+aspirationMeans = [];
+
+%(Step 2, M15) as in the Bangladesh design, each livelihood's income counts
+%weighted by the agent's utility weight for its form (bList) and by its
+%belief that it would get in there (expectedProbOpening, updated each
+%quarter in the main loop from what it has heard about openings). The
+%dev-benchmarks code kept the comment saying so but had dropped the
+%weighting. places x livelihoods
+accessWeight = agent.bList(utilityVariables.utilityForms)' .* agent.expectedProbOpening;
 for indexL = 1:length(locationList)
     
     %initialize a few things - a blank logical matrix to hold the layers
@@ -131,13 +173,7 @@ for indexL = 1:length(locationList)
     %first portfolio is the current portfolio if this is the home city
     if(locationList(indexL) == agent.matrixLocation) %currentLocation
         
-        %Adjust for the fact that initial portfolios may not have a
-        %duration or flag specified
-        if size(agent.currentPortfolio(1,:),2) == size(utilityVariables.utilityHistory,2)
-            agent.currentPortfolio = [(agent.currentPortfolio .* selectable') agent.numPeriodsEvaluate 1];
-        end
-        
-        portfolioSet{currentPortfolio} = agent.currentPortfolio;
+        portfolioSet{currentPortfolio} = agent.currentPlan;   %(D9)
         currentPortfolio = currentPortfolio + 1;
     end
     
@@ -147,25 +183,31 @@ for indexL = 1:length(locationList)
         nextBest = agent.bestPortfolios{locationList(indexL), indexP};
         
         if(~isempty(nextBest))
-            if size(nextBest(1,:),2) == size(utilityVariables.utilityHistory,2)
-                nextBest = [nextBest agent.numPeriodsEvaluate 1];
-            else
-                nextBest(1,1:size(utilityVariables.utilityHistory,2)) = nextBest(1,1:size(utilityVariables.utilityHistory,2));
-            end
-
-            portfolioSet{currentPortfolio} = nextBest;
+            portfolioSet{currentPortfolio} = nextBest;   %(D9) plans, no size patches
             currentPortfolio = currentPortfolio + 1;
         end
         
     end
     
 
-    %last, come up with a few random portfolios to finish
+    %last, come up with a few random portfolios to finish. the back-cast
+    %in createPortfolio checks affordability against what the agent has
+    %seen of incomes at THIS location (Step 1c: was the true incomes at
+    %the location numbered indexL)
+    recentIncome = knownRecentIncome(agent, utilityVariables, locationList(indexL), currentT, modelParameters);
+    entryCosts = layerEntryCosts(utilityVariables, locationList(indexL), agent.accessCodesPaid);
+    %(D5) only livelihoods that exist here can be taken here
+    availableHere = utilityVariables.layerAvailable(locationList(indexL), :)';
+    selectableHere = selectable & availableHere;
     for indexP = (currentPortfolio):totalNumPortfolios
 
-        [nextRandom, backCastCount] = createPortfolio([], find(any(agent.knowsIncomeLocation(locationList(indexL),:),1)),utilityVariables.utilityTimeConstraints, utilityVariables.utilityPrereqs, agent.pAddFitElement, agent.training, agent.experience, utilityVariables.utilityAccessCosts, utilityVariables.utilityDuration, agent.numPeriodsEvaluate, selectable, utilityVariables.utilityHistory(indexL,:,currentT-4:currentT-1), agent.wealth, backCastCount, utilityVariables.utilityAccessCodesMat, modelParameters);
+        %(Step 2) draw from livelihoods known here, plus those not yet open
+        %to the agent that it knows anywhere: those can only be aspirations
+        drawPool = find((any(agent.knowsIncomeLocation(locationList(indexL),:),1) & availableHere') | (any(agent.knowsIncomeLocation,1) & ~selectable'));
+        [nextRandom, backCastCount] = createPortfolio([], drawPool,utilityVariables.utilityTimeConstraints, utilityVariables.utilityPrereqs, agent.pAddFitElement, agent.training, agent.experience, utilityVariables.utilityAccessCosts, utilityVariables.utilityDuration, agent.numPeriodsEvaluate, selectableHere, recentIncome, agent.wealth, backCastCount, utilityVariables.utilityAccessCodesMat, modelParameters, entryCosts);
         totalPortfoliosCreated = totalPortfoliosCreated + 1;
         if(~isempty(nextRandom))
+            [nextRandom.location] = deal(locationList(indexL));
             portfolioSet{indexP} = nextRandom;   
         end
     end
@@ -175,144 +217,44 @@ for indexL = 1:length(locationList)
     %these
     
     nearTermPortfolios = false(totalNumPortfolios,size(utilityVariables.utilityHistory,2));
+    rawFirstStages = nearTermPortfolios;   %(diagnostic) first stages as drawn, before prerequisites
     for indexP = 1:totalNumPortfolios
-        nearTermPortfolios(indexP,:) = portfolioSet{indexP}(1,1:size(utilityVariables.utilityHistory,2)) .* selectable';  
-        portfolioSet{indexP}(1,1:size(utilityVariables.utilityHistory,2)) = nearTermPortfolios(indexP,:);
+        rawFirstStages(indexP,:) = portfolioSet{indexP}(1).layers;
+        nearTermPortfolios(indexP,:) = enforcePrereqs(portfolioSet{indexP}(1).layers, utilityVariables.utilityPrereqs, selectableHere); %(Step 1c: also drops a layer held without its stacked prerequisite; D5: and what doesn't exist here)
+        portfolioSet{indexP}(1).layers = nearTermPortfolios(indexP,:);
+        for indexK = 2:numel(portfolioSet{indexP})   %(D5) later firm stages too
+            if ~portfolioSet{indexP}(indexK).isAspiration
+                portfolioSet{indexP}(indexK).layers = enforcePrereqs(portfolioSet{indexP}(indexK).layers, utilityVariables.utilityPrereqs, availableHere);
+            end
+        end
     end
 
 
-    %find the unique portfolios described in the set.  one could just use
-    %           portfolioSet = unique(portfolioSet,'rows');
-    %but this is inefficient, and this particular operation is the
-    %most expensive in the routine.  instead, take advantage of the fact
-    %that a logical vector describes a unique binary number, sort the
-    %vector of binary numbers and remove duplicates.  way faster.
-    binaryPortfolio = bi2de(nearTermPortfolios);
-    [bSort,iSort] = sort(binaryPortfolio);
-    iKeptPortfolios = iSort([true; diff(bSort)>0]);
+    %keep one of each distinct plan (Step 2, M3/D3: the whole plan, every
+    %stage with its duration and fidelity; before, plans with the same first
+    %stage counted as duplicates whatever came after). the first copy is
+    %kept, so at home the current plan, portfolioSet{1}, always survives
+    %and the agent can keep what it is doing (F5, D4)
+    planKeys = cell(totalNumPortfolios,1);
+    for indexP = 1:totalNumPortfolios
+        planKeys{indexP} = planKey(portfolioSet{indexP});
+    end
+    [~, iKeptPortfolios] = unique(planKeys, 'stable');
+    isHome = locationList(indexL) == agent.matrixLocation;
     nearTermPortfolioSet = nearTermPortfolios(iKeptPortfolios,:);
 
     %identify which layers are used across any of the portfolios being
     %evaluated (so we can ignore the rest)
     usedIncomeLayers = any(nearTermPortfolioSet,1);
     
-    %also identify how many complete cycles and partial cycles we are
-    %needing to fill
-    completeCycles = floor(agent.numPeriodsEvaluate / modelParameters.cycleLength);
-    extraPeriods = mod(agent.numPeriodsEvaluate, modelParameters.cycleLength);
-    
-    %mark out what information our agent has - use the global stored array
-    %of income  history to access all data for the layers in use, and blank out elements not known to our agent as
-    %NaN
-    fullHistory = utilityVariables.utilityHistory(locationList(indexL),:,1:currentT);
-    availableHistory = agent.incomeLayersHistory(locationList(indexL),:,1:currentT);
-    fullHistory(~availableHistory) = NaN;
-
-    %make a blank array to hold the estimated time paths for each layer,
-    %and reshape our fullHistory array to be the same 2D shape
-    numUniqueLayers = size(utilityVariables.utilityHistory,2);
-    portfolioData = NaN * ones(numUniqueLayers,agent.numPeriodsEvaluate); %Need to adjust to portfolios of different lengths?
-    fullHistory = reshape(fullHistory,numUniqueLayers,currentT);
-    
-    %our evaluation period starts in the next timestep, so find points in
-    %the data history that are the same part of the cycle (and are complete
-    %cycles), for a first pass fill-in of our evaluation data
-    startingPoints = currentT+1:-modelParameters.cycleLength:1;
-    startingPoints(1) = []; %isn't a complete cycle
-    startingPoints(startingPoints < modelParameters.cycleLength) = [];
-    %first pass at filling in evaluation period, drawing cycles randomly
-    if(~isempty(startingPoints))
-        startSamples = startingPoints(ceil(rand(completeCycles,1) * length(startingPoints)));
-        for indexI = 1:length(startSamples)
-            
-            portfolioData(:,(indexI-1)*modelParameters.cycleLength+1:indexI*modelParameters.cycleLength) = fullHistory(:, startSamples(indexI):startSamples(indexI)+modelParameters.cycleLength-1);
-            
-        end
-
-        if(extraPeriods > 0)
-            endSample = startingPoints(ceil(rand() * length(startingPoints)));
-            portfolioData(:,(end-extraPeriods+1):end) = fullHistory(:, (endSample+1):endSample+extraPeriods);
-        end
-
+    %forecast each layer's income over the evaluation period from what the
+    %agent has seen here (Step 2: moved to forecastIncome, with the seasons
+    %aligned so that period 1 is this quarter, F2/D8)
+    if isempty(forecastCache{locationList(indexL)})
+        forecastCache{locationList(indexL)} = forecastIncome(agent, utilityVariables, locationList(indexL), currentT, modelParameters);
     end
-    %now go through and fill in the blanks, trying to preserve sequence if
-    %possible; and capturing as many layers per sample as possible.  we do
-    %this by choosing a layer at random to look for blanks, filling in as
-    %much in other layers as possible as we move through this layer, and
-    %then continuing on to the next layer
-    priorityList = randperm(numUniqueLayers);
-    for indexB = 1:length(priorityList)
-        
-        %pick the layer randomly and identify blank spots
-        currentLayer = priorityList(indexB);
-        blankElements = find(isnan(portfolioData(currentLayer,:)));
-        %while that layer isn't completely filled in, walk through the
-        %blank spots and fill in
-        while(~isempty(blankElements))
-            
-            %if the current spot is still blank (might have been filled by
-            %a previous action
-            if(isnan(portfolioData(currentLayer,blankElements(1))))
-                
-                %see if there are complete cycles that can be accessed to
-                %fill this spot (and others in sequence after, as well as
-                %for other layers)
-                availableSamples = find(periodInCycleData == periodInCycleEvaluation(blankElements(1)));
-                availableSamples(isnan(fullHistory(currentLayer,availableSamples))) = [];
-                if(~isempty(availableSamples))
-                    %pick one of the full cycles randomly, and use only the
-                    %necessary/available amount of it
-                    sampleIndex = availableSamples(randperm(length(availableSamples),1));
-                    sampleSize = min([modelParameters.cycleLength, currentT - sampleIndex, agent.numPeriodsEvaluate - blankElements(1)]);
-                    
-                    %identify the overlap of i) available data in sample
-                    %and ii) missing data in the evaluation period
-                    currentSample = fullHistory(priorityList(indexB:end),sampleIndex:sampleIndex+sampleSize);
-                    currentPeriod = portfolioData(priorityList(indexB:end),blankElements(1):blankElements(1)+sampleSize);
-                    filledHoles = logical(isnan(currentPeriod) .* ~isnan(currentSample));
-                    
-                    %fill the holes and then replace the current block in
-                    %the evaluation period with this more complete set
-                    currentPeriod(filledHoles) = currentSample(filledHoles);
-                    portfolioData(priorityList(indexB:end),blankElements(1):blankElements(1)+sampleSize) = currentPeriod;
-                else
-                    %we don't have full cycles so just work with individual
-                    %periods.  pick from available data at random
-                    sampleIndex = find(~isnan(fullHistory(currentLayer,:)));
-                    
-                    sampleIndex = sampleIndex(randperm(length(sampleIndex)));
-                    currentNumPeriods = min(length(blankElements),length(sampleIndex));
-                    
-                    if(~isempty(sampleIndex))
-                        %identify any additional layers that can be filled in
-                        %with this sample
-                        currentSample = fullHistory(priorityList(indexB:end),sampleIndex(1:currentNumPeriods));
-                        %currentBlanks = blankElements(1:length(sampleIndex));
-                        %currentPeriod = portfolioData(priorityList(indexB:end),blankElements(1:currentNumPeriods));
-                        %filledHoles = logical(isnan(currentPeriod) .* ~isnan(currentSample));
-                        
-                        %fill the holes and then replace the current sample in
-                        %the evaluation period with this more complete set
+    portfolioData = forecastCache{locationList(indexL)};
 
-                        %currentPeriod(filledHoles) = currentSample(filledHoles);
-                        
-                        portfolioData(priorityList(indexB:end),blankElements(1:currentNumPeriods)) = currentSample;
-
-                    else
-                        %we don't know ANYTHING about this layer.  it's only here because it's a prerequisite to a layer we knew something about.
-                        %in the absence of any better information, set
-                        %values to 0 and move on
-                        portfolioData(currentLayer, blankElements) = 0;
-                        blankElements = [];
-                        continue;
-                    end
-                end
-            end
-            %remove the element we just addressed from the list
-            blankElements(1) = [];
-        end
-    end
-    
     %now evaluate the different portfolios.  first initialize a few arrays
     %to store important things - the portfolio values as well as the lists
     %of access codes that would need to be paid (so we don't have to look
@@ -329,6 +271,8 @@ for indexL = 1:length(locationList)
   
     
     exceedsCreditLimit = false(size(portfolioSubSet,1),1);
+    needHere = reshape(subsistenceNeed(agent, locationList(indexL), currentT + (0:agent.numPeriodsEvaluate - 1), modelParameters), [], 1);   %(Step 7b)
+    homeHere = homeValue(agent, locationList(indexL), agent.numPeriodsEvaluate, modelParameters);   %(Step 10) value of being home, per quarter (0 unless the exposure model is on)
     
     
     for indexP = 1:size(portfolioSubSet,1)
@@ -338,70 +282,68 @@ for indexL = 1:length(locationList)
         
         %Cycle through near-term, mid-term, and aspirational "chunks" in portfolio
         currentPortfolioValue = zeros(agent.numPeriodsEvaluate,1);%Get full portfolio set based on sorted portfolioSubSets that are retained
-        focalPortfolio = portfolioSubSet{indexP};
+        focalPlan = portfolioSubSet{indexP};
+        %(Step 6b, D11) the share of each seasonal payout this plan would
+        %earn here: effort already put in at this place, plus the work
+        %quarters its firm stages hold before each payout
+        seasonShare = ones(size(portfolioData));
+        if earnedSeasonal
+            heldByPeriod = seasonalHolding(focalPlan, utilityVariables.seasonalLayer, size(portfolioData), agent.numPeriodsEvaluate);
+            if ~isempty(heldByPeriod)
+                seasonShare = seasonMultiplier(utilityVariables, heldByPeriod, currentT, agent.effortAccrued(locationList(indexL), :), modelParameters.cycleLength);
+            end
+        end
         startDuration = 1;
-        for indexK = 1:size(focalPortfolio,1)
-
-            %Distinguish between high-fidelity and low-fidelity "chunks"
-
-                %If some initially generated portfolios, then add time
-            %dimension and high-dimensionality flag
-            if length(focalPortfolio) == size(utilityVariables.utilityHistory,2) 
-                focalPortfolio = [focalPortfolio agent.numPeriodsEvaluate 1];
-            end
-            if focalPortfolio(indexK,end) == 1
-
-                %BAND-AID FIX FOR NOW. DETERMINE WHY END DURATION SOMETIMES
-                %EXCEEDS NUMPERIODSEVALUATE
-                endDuration = min((startDuration + focalPortfolio(indexK, end-1) - 1), agent.numPeriodsEvaluate);
-                
-                currentPortfolioValue(startDuration:endDuration) = focalPortfolio(indexK,1:end-2) * portfolioData(:,startDuration:endDuration);
+        stageStarts = zeros(1, numel(focalPlan));
+        aspirationStage = 0;
+        for indexK = 1:numel(focalPlan)
+            stageStarts(indexK) = startDuration;
+            %(D9) a firm stage is valued from the forecast here for its own
+            %quarters. An aspiration runs to the end and is valued below,
+            %at the places the agent knows (Step 2)
+            if ~focalPlan(indexK).isAspiration
+                endDuration = min((startDuration + focalPlan(indexK).duration - 1), agent.numPeriodsEvaluate);
+                currentPortfolioValue(startDuration:endDuration) = (double(focalPlan(indexK).layers) .* accessWeight(locationList(indexL),:)) * (portfolioData(:,startDuration:endDuration) .* seasonShare(:,startDuration:endDuration));
                 startDuration = endDuration + 1;
-
-            elseif startDuration < agent.numPeriodsEvaluate
-                currentPortfolioValue(startDuration:end) = focalPortfolio(indexK,1:end-2) * utilityVariables.aspirations .* ones(1,agent.numPeriodsEvaluate - startDuration + 1);
+            elseif startDuration <= agent.numPeriodsEvaluate && any(focalPlan(indexK).layers)
+                aspirationStage = indexK;
             end
         end
 
-        %add sharing in from the network
-        if(~isempty(agent.network))
-            %estimate the gross intention of sharing in from network
-            potentialAmounts = agent.lastIntendedShareIn;
-            potentialAmounts(isnan(potentialAmounts)) = 0;
-            
-            %calculate costs associated with those shares
-            remittanceFee = mapVariables.remittanceFee(agent.matrixLocation, [agent.network(:).matrixLocation]);
-            remittanceRate = mapVariables.remittanceRate(agent.matrixLocation, [agent.network(:).matrixLocation]);
-
-            try
-            remittanceCost = remittanceFee + remittanceRate / 100 .* potentialAmounts;
-            catch
-                f=1;
+        %(Step 2, #4) later firm stages' access costs, paid in the quarter
+        %each stage starts (so the discounting below applies to them), for
+        %codes not already paid or paid by an earlier stage
+        paidByThen = logical(agent.accessCodesPaid(:));
+        for indexK = 1:numel(focalPlan)
+            if focalPlan(indexK).isAspiration, continue; end
+            [stageCodes, stageCost] = candidateAccessCodes(focalPlan(indexK).layers, locationList(indexL), utilityVariables, paidByThen);
+            if indexK > 1 && stageCost > 0 && stageStarts(indexK) <= agent.numPeriodsEvaluate
+                currentPortfolioValue(stageStarts(indexK)) = currentPortfolioValue(stageStarts(indexK)) - stageCost;
             end
-            
-            %discard any potential transfers that exceed agent's threshold
-            %for costs (i.e., agent stops making transfers if the
-            %transaction costs are too much of the overall cost)
-            feasibleTransfers = remittanceCost ./ potentialAmounts < [agent.network(:).shareCostThreshold];
-            actualAmounts = sum((potentialAmounts - remittanceCost) .* feasibleTransfers);
-            
-            %add the actual expected sharing in to each element in the time
-            %series
-            currentPortfolioValue = currentPortfolioValue + actualAmounts;
+            paidByThen = paidByThen | stageCodes;
         end
+
+        %add the sharing in the agent expects from its network (worked out
+        %once per decision, below: it depends on the agent, not the plan)
+        currentPortfolioValue = currentPortfolioValue + expectedShareIn;
         
         %add access costs that would need to be paid in order to access the
         %layers in this portfolio.  first identify those necessary and then
         %cancel out those that are already paid. NOTE - Only focus on costs
         %for first near-term "chunk" of portfolio
 
-        accessCostCodes = reshape(any(utilityVariables.utilityAccessCodesMat(:,logical(portfolioSet{indexP}(1,1:end-2)),locationList(indexL)),2), size(utilityVariables.utilityAccessCodesMat, 1),1);
-        accessCostCodes(agent.accessCodesPaid) = false;
-        newCosts = sum(utilityVariables.utilityAccessCosts(accessCostCodes,2));
+        %(F3b: use this candidate, portfolioSubSet{indexP}, not portfolioSet{indexP})
+        [accessCostCodes, newCosts] = candidateAccessCodes(portfolioSubSet{indexP}(1).layers, locationList(indexL), utilityVariables, agent.accessCodesPaid);
         
+
         %add these costs to the first element in the time series, and store
         %the list for later (in case we choose this portfolio and need to
         %actually pay them)
+        %(Step 7b, D10) each quarter's subsistence need at this place, so a
+        %place where income falls short of needs looks like a loss
+        %(Step 10) and the value of being at home there (place attachment,
+        %exposure model): a non-monetary amount per quarter, valued like income
+        currentPortfolioValue = currentPortfolioValue - needHere + homeHere;
         currentPortfolioValue(1) = currentPortfolioValue(1) - newCosts;
         portfolioAccessCodes{indexP} = accessCostCodes;
         
@@ -415,26 +357,120 @@ for indexL = 1:length(locationList)
         
         %this should not preclude keeping the current portfolio even if
         %agent is deeply in debt
-        if(and(currentMovingCost + newCosts > 0, agent.wealth - currentMovingCost - newCosts < modelParameters.creditMultiplier * sum(utilityVariables.utilityAccessCosts(agent.accessCodesPaid,2))))
+        if exceedsCredit(agent.wealth, currentMovingCost, newCosts, sum(utilityVariables.utilityAccessCosts(agent.accessCodesPaid,2)), modelParameters.creditMultiplier)   %(Step 7, F4)
             exceedsCreditLimit(indexP) = true;
         end
 
-        testchoosePortfolio3 = agent.currentPortfolio;
-
-        if(and(and(locationList(indexL) == agent.matrixLocation, exceedsCreditLimit == true), sum((portfolioSet{indexP}(1,1:size(utilityVariables.utilityHistory,2)) == agent.currentPortfolio(1,1:size(utilityVariables.utilityHistory,2))) == 0) == 0 ))
-            %New addition - check that this makes sense
+        %the agent can always keep its current plan at home: it is never
+        %blocked by the credit test (F5)
+        if isHome && iKeptPortfolios(indexP) == 1
             exceedsCreditLimit(indexP) = false;
-            f=1;
         end
-        %convert each element to utility using the risk coefficient, and
-        %then discount all elements forward to get NPV in utility units
-        
-        %prospect theory hack - check!!!!
-        vSign = sign(currentPortfolioValue');
-        vSign(vSign < 0) = agent.prospectLoss;
-        portfolioValues(indexP) = (1/riskCoeff) * (vSign .* (abs(currentPortfolioValue') .^ riskCoeff)) * discountFactor;
+        %value the plan: currentPortfolioValue is one net amount per quarter
+        %(income - subsistence need - costs paid that quarter, + sharing in),
+        %so every flow is discounted the same way; each quarter goes through
+        %the agent's prospect-theory value function measured from "covering
+        %needs", then the quarters are discounted and summed (planUtility,
+        %prospectValue)
+        if aspirationStage == 0
+            portfolioValues(indexP) = planUtility(currentPortfolioValue, agent, discountFactor);
+        else
+            %(Step 2) the aspiration is valued the way any plan is, at each
+            %place where the agent knows its livelihoods: the agent's
+            %forecast there and that place's unpaid access costs, but no
+            %moving cost (a far-off goal). The plan's value combines those,
+            %from the best place (aspirationOptimism 1) to the average over
+            %places (0); the stage remembers the best place
+            aspLayers = focalPlan(aspirationStage).layers;
+            aspStart = stageStarts(aspirationStage);
+            places = find(any(agent.knowsIncomeLocation(:, aspLayers), 2))';
+            if isempty(places)
+                portfolioValues(indexP) = planUtility(currentPortfolioValue, agent, discountFactor);
+            else
+                placeValues = zeros(1, numel(places));
+                for indexQ = 1:numel(places)
+                    q = places(indexQ);
+                    if seasonalMeanAspirations
+                        if isempty(aspirationMeans)
+                            aspirationMeans = aspirationForecast(agent, utilityVariables, currentT, modelParameters);
+                        end
+                        placeForecast = reshape(aspirationMeans(q, :, :), size(aspirationMeans, 2), size(aspirationMeans, 3));
+                    else
+                        if isempty(forecastCache{q})
+                            forecastCache{q} = forecastIncome(agent, utilityVariables, q, currentT, modelParameters);
+                        end
+                        placeForecast = forecastCache{q};
+                    end
+                    series = currentPortfolioValue;
+                    aspForecast = placeForecast(:, aspStart:end);
+                    if earnedSeasonal && any(aspLayers(:)' & utilityVariables.seasonalLayer)   %(Step 6b) the first harvest of an aspired livelihood is scaled by the effort it can reach
+                        heldAsp = false(size(placeForecast));
+                        heldAsp(aspLayers, aspStart:end) = true;
+                        aspShare = seasonMultiplier(utilityVariables, heldAsp, currentT, agent.effortAccrued(q, :), modelParameters.cycleLength);
+                        aspForecast = aspForecast .* aspShare(:, aspStart:end);
+                    end
+                    series(aspStart:end) = series(aspStart:end) + ((double(aspLayers) .* accessWeight(q,:)) * aspForecast)';
+                    [~, aspCost] = candidateAccessCodes(aspLayers, q, utilityVariables, paidByThen);
+                    series(aspStart) = series(aspStart) - aspCost;
+                    placeValues(indexQ) = planUtility(series, agent, discountFactor);
+                end
+                [bestValue, bestQ] = max(placeValues);
+                portfolioValues(indexP) = agent.aspirationOptimism * bestValue + (1 - agent.aspirationOptimism) * mean(placeValues);
+                portfolioSubSet{indexP}(aspirationStage).location = places(bestQ);
+            end
+        end
     end
     
+    %optional check I1: at home, the agent's current portfolio is a
+    %candidate and passes the credit test (testing only; no effect on behaviour)
+    %(the stay option is portfolioSet{1}, the current plan with livelihoods
+    %the agent may no longer hold removed; it is kept as index 1)
+    if isfield(modelParameters,'debugChecks') && modelParameters.debugChecks > 0 && locationList(indexL) == agent.matrixLocation
+        invariantLog('add', 'decisions', 1);
+        invariantLog('add', 'nCandidatesHome', numel(iKeptPortfolios));
+        invariantLog('add', 'I1', ~any(iKeptPortfolios(:) == 1 & ~exceedsCreditLimit(:)));
+    end
+    %optional check I10: no option is valued as NaN
+    if isfield(modelParameters,'debugChecks') && modelParameters.debugChecks > 0
+        invariantLog('add', 'I10', sum(isnan(portfolioValues)));
+    end
+
+    %remember the best option here that the agent could not afford (F13)
+    if any(exceedsCreditLimit)
+        bestBlockedValue(indexL) = max(portfolioValues(exceedsCreditLimit));
+    end
+
+    %(diagnostic, measurement only) at home: for each livelihood, was it
+    %selectable, drawn into a candidate, still in one after prerequisites,
+    %in an affordable one, in the best one here; and how far the best
+    %affordable plan containing it fell short of the best plan here
+    if isHome && isfield(modelParameters,'debugChecks') && modelParameters.debugChecks > 0
+        nLd = size(nearTermPortfolioSet, 2);
+        invariantLog('add', 'dgDecisions', 1);
+        invariantLog('add', 'dgSelectable', double(selectableHere(:)'));
+        invariantLog('add', 'dgDrawn', double(any(rawFirstStages, 1)));
+        invariantLog('add', 'dgCandidate', double(any(nearTermPortfolioSet, 1)));
+        okP = ~exceedsCreditLimit;
+        firstOK = nearTermPortfolioSet(okP, :);
+        invariantLog('add', 'dgAffordable', double(any(firstOK, 1)));
+        if any(okP)
+            valuesOK = portfolioValues(okP);
+            [bestOK, iBestOK] = max(valuesOK);
+            hasL = any(firstOK, 1);
+            gapRel = zeros(1, nLd);
+            for indexD = find(hasL)
+                gapRel(indexD) = (bestOK - max(valuesOK(firstOK(:, indexD)))) / max(abs(bestOK), eps);
+            end
+            invariantLog('add', 'dgGapRelSum', gapRel);
+            invariantLog('add', 'dgBestHere', double(firstOK(iBestOK, :)));
+        end
+    end
+
+    %(Step 12, measurement only) the options faced at this place
+    if logPaths
+        optStats = optionStatsAdd(optStats, portfolioSubSet, portfolioValues, exceedsCreditLimit, isHome);
+    end
+
     %exclude new portfolios that are out of reach due to credit limit
 
     portfolioValues(exceedsCreditLimit) = [];
@@ -443,7 +479,6 @@ for indexL = 1:length(locationList)
 
 
     if(~isempty(portfolioValues))
-        agent.trapped = 0;
 
         %sort them
         [sortedValues,indexSorted] = sort(portfolioValues,'descend');
@@ -457,14 +492,12 @@ for indexL = 1:length(locationList)
         %save the best for current evaluation
         locationValue(indexL) = sortedValues(1);
         locationPortfolio{indexL} = portfolioSubSet{indexSorted(1)};
-        locationAccessCodes{indexL} = portfolioAccessCodes{indexSorted(1)}(1,1:end-2);
+        %(F3: the access codes are a column with no footer, so no trim)
+        locationAccessCodes{indexL} = portfolioAccessCodes{indexSorted(1)};
     else
-        agent.trapped = 1;
-        if(locationList(indexL) == agent.matrixLocation)
-            f=1;
-        end
         locationValue(indexL) = -Inf;
-        locationPortfolio{indexL} = agent.currentPortfolio;  
+
+        locationPortfolio{indexL} = agent.currentPlan;   %(D9)
     
     end
 
@@ -475,8 +508,11 @@ for indexL = 1:length(locationList)
     %thus the effect of place attachment will always be relative and matter
     %at the point of decision-making
 
-    if(modelParameters.placeAttachmentFlag == 1)
-        locationValue(indexL) = locationValue(indexL) * agent.currentPAScaler(locationList(indexL));
+    %(Step 10) only in the legacy model; the exposure model adds homeValue
+    %to each quarter of the plan instead
+    if attachmentModelIs(modelParameters, 'legacy')
+        locationValue(indexL) = scaleByAttachment(locationValue(indexL), agent.currentPAScaler(locationList(indexL)), modelParameters);
+        bestBlockedValue(indexL) = scaleByAttachment(bestBlockedValue(indexL), agent.currentPAScaler(locationList(indexL)), modelParameters);
     end
 end
 agent.consideredPortfolios = consideredPortfolioSet;
@@ -486,22 +522,51 @@ agent.consideredPortfolios = consideredPortfolioSet;
 [~,indexSorted] = sort(locationValue,'descend');
 
 
-%randomize which of the best is chosen, in the case of a tie
-choice = indexSorted(1);
-if(length(indexSorted) > 1)
-    if(locationValue(indexSorted(1)) == locationValue(indexSorted(2)))
-        temp = find(locationValue == locationValue(indexSorted(1)));
-        choice = temp(randperm(length(temp),1));
+%choose the best location, breaking ties at random among finite values
+%only. if no location has a finite value, stay (F1)
+finiteLocations = find(isfinite(locationValue));
+if isempty(finiteLocations)
+    choice = find(locationList == currentLocation, 1);
+else
+    tied = finiteLocations(locationValue(finiteLocations) == max(locationValue(finiteLocations)));
+    choice = tied(1);
+    if length(tied) > 1
+        choice = tied(randperm(length(tied),1));
     end
+end
+
+%the agent is trapped if an option it could not afford, anywhere, was
+%better than the one it chose (F13)
+agent.trapped = double(any(bestBlockedValue > locationValue(choice)));
+if logPaths   %(Step 12, measurement only)
+    agent = optionStatsFinish(agent, optStats, locationValue(choice), bestBlockedValue, currentT);
 end
 
 bestLocation = locationList(choice);
 bestPortfolio = locationPortfolio{choice};
 
+%optional check I7: a move goes only to a location with a finite value at
+%least as good as home's (testing only; no effect on behaviour)
+if isfield(modelParameters,'debugChecks') && modelParameters.debugChecks > 0 && currentLocation ~= bestLocation
+    homeIndexCheck = find(locationList == currentLocation, 1);
+    invariantLog('add', 'moves', 1);
+    invariantLog('add', 'I7', ~(isfinite(locationValue(choice)) && locationValue(choice) >= locationValue(homeIndexCheck)));
+end
+
 %if the best portfolio isn't where we currently are, we have to move
 if(currentLocation ~= bestLocation) 
     
     moved = agent.matrixLocation;
+    %(Step 6b, M11) remember where the agent left and when (most recent
+    %first, one row per place); a return within a cycle is a round trip
+    if ~isempty(agent.recentLocationsLeft)
+        back = agent.recentLocationsLeft(:, 1) == bestLocation & agent.recentLocationsLeft(:, 2) >= currentT - modelParameters.cycleLength;
+        if any(back) && isfield(modelParameters,'debugChecks') && modelParameters.debugChecks > 0
+            invariantLog('add', 'roundTrips', 1);
+        end
+        agent.recentLocationsLeft(agent.recentLocationsLeft(:, 1) == currentLocation, :) = [];
+    end
+    agent.recentLocationsLeft = [currentLocation currentT; agent.recentLocationsLeft(1:min(end, 4), :)];
     %pay moving costs
     agent.wealth = agent.wealth - locationMovingCosts(choice);
     
@@ -535,32 +600,81 @@ if(currentLocation ~= bestLocation)
 end
 
 %pay any access costs necessary to make use of this layer
-codesToPay = locationAccessCodes{indexSorted(1)};
+codesToPay = locationAccessCodes{choice};  %(F14: the location chosen)
 newCosts = sum(utilityVariables.utilityAccessCosts(codesToPay,2));
 agent.wealth = agent.wealth - newCosts;
 agent.accessCodesPaid(codesToPay) = true;
 
-try
 %now that we've paid everything, give the new portfolio to the agent, but
 %only give layers that actually have open slots ... this could be an
 %unlucky agent that shows up and doesn't get what they dreamed of.
-tempPortfolio = bestPortfolio;
-bestPortfolio(1,1:end-2) = utilityVariables.hasOpenSlots(agent.matrixLocation,:) & bestPortfolio(1,1:end-2);
-catch
-    f=1;
+%(Step 2, F12: no try/catch here, so a failure stops the run)
+%(Step 6, F11) only livelihoods newly entered are checked: an agent that
+%stays where it is keeps what it holds. (D7) for capped livelihoods the
+%check uses live occupancy, so places fill as agents decide this quarter;
+%those who arrive to find one full go without it
+newLayers = bestPortfolio(1).layers;
+kept = newLayers & heldAtStart & (agent.matrixLocation == currentLocation);
+capped = utilityVariables.hardSlotCountYN(agent.matrixLocation,:);
+if isfield(utilityVariables, 'liveCount')
+    live = utilityVariables.liveCount;
+    live(currentLocation,:) = live(currentLocation,:) - heldAtStart;
+    full = live(agent.matrixLocation,:) >= utilityVariables.nExpected(agent.matrixLocation,:);
+else
+    full = ~utilityVariables.hasOpenSlots(agent.matrixLocation,:);
 end
+blocked = newLayers & ~kept & capped & full;
+if isfield(modelParameters,'debugChecks') && modelParameters.debugChecks > 0
+    invariantLog('add', 'dgCapBlocked', double(blocked(:)'));   %(diagnostic)
+end
+if any(blocked)
+    newLayers(blocked) = false;
+    newLayers = enforcePrereqs(newLayers, utilityVariables.utilityPrereqs, true(size(newLayers)));
+    if isfield(modelParameters,'debugChecks') && modelParameters.debugChecks > 0
+        invariantLog('add', 'entryRefused', 1);
+        invariantLog('add', 'arrivedToFull', double(agent.matrixLocation ~= currentLocation));
+    end
+end
+bestPortfolio(1).layers = newLayers;
+if isfield(utilityVariables, 'liveCount')
+    live(agent.matrixLocation,:) = live(agent.matrixLocation,:) + newLayers;
+    utilityVariables.liveCount = live;
+end
+for indexK = 1:numel(bestPortfolio)   % firm stages are here; an aspiration keeps its place
+    if ~bestPortfolio(indexK).isAspiration
+        bestPortfolio(indexK).location = agent.matrixLocation;
+    end
+end
+%(D9) the plan, and the livelihoods held now as a logical row
+agent.currentPlan = bestPortfolio;
+agent.currentPortfolio = bestPortfolio(1).layers;
 
-agent.currentPortfolio = bestPortfolio;
-
-
-if agent.currentPortfolio(end,end) == 0
-    agent.currentAspiration = agent.currentPortfolio(end,1:size(utilityVariables.utilityHistory,2));
+if bestPortfolio(end).isAspiration
+    agent.currentAspiration = bestPortfolio(end).layers;
 else
     agent.currentAspiration = false(1,size(utilityVariables.utilityHistory,2));
 end
 
+
+
 %Calculate proportion of portfolios generated that were backCasted
-agent.backCastProportion(currentT) = backCastCount / totalPortfoliosCreated;
+agent.backCastProportion(currentT) = backCastCount / max(1, totalPortfoliosCreated);   %(Step 4, M7) 0, not 0/0, when no random plans were made
 
 end
 
+function v = planUtility(series, agent, discountFactor)
+%planUtility  A plan's value to AGENT: the discounted sum over quarters of
+%   the prospect-theory value of each quarter's net amount,
+%       sum_t  discountFactor(t) * v(x_t),
+%   x_t = income - subsistence need - costs paid (+ sharing in), all from
+%   the one series built in choosePortfolio, so every flow is discounted the
+%   same way. v is prospectValue with the agent's gain curvature
+%   (1 - rValue), loss curvature and loss aversion.
+%   (Before: (1/alpha) * sign(x) * |x|^alpha with losses times lambda, i.e.
+%   one exponent for gains and losses. With lossCurvature = gain curvature
+%   this is the same up to the constant 1/alpha, so plans rank the same.)
+gainCurvature = 1 - agent.rValue;
+lossCurvature = agent.lossCurvature;
+if isempty(lossCurvature) || isnan(lossCurvature), lossCurvature = gainCurvature; end
+v = prospectValue(series(:)', gainCurvature, lossCurvature, -agent.prospectLoss) * discountFactor;
+end

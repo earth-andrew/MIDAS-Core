@@ -1,4 +1,4 @@
-function [portfolioSets, backCastNum] = createPortfolio(portfolio, layers, constraints, prereqs, pAdd, agentTraining, agentExperience, utilityCosts, utilityDuration, numPeriodsEvaluate, selectable, currentUtilities, agentWealth, backCastNum, accesscodes, modelParameters)
+function [portfolioSets, backCastNum] = createPortfolio(portfolio, layers, constraints, prereqs, pAdd, agentTraining, agentExperience, utilityCosts, utilityDuration, numPeriodsEvaluate, selectable, currentUtilities, agentWealth, backCastNum, accesscodes, modelParameters, layerCosts)
 %createPortfolio draws a random portfolio of utility layers that fit the current time constraint
 
 %Steps:
@@ -53,6 +53,10 @@ accumulatingDuration = 0; %initialize time for an accumulating portfolio (i.e. t
 aspirationDuration = 0; %Time periods left in agent's horizon during which they think they can engage in their aspiration
 [i,j,s] = find(prereqs); %Indices of layers that are prerequisites, where j are requirements
 portfolioSets = [];
+%(Step 2, #3) agents aspire only to livelihoods they know at this location:
+%LAYERS is that list (the random draw below uses up its copy)
+knownLayers = false(1, size(constraints,1));
+knownLayers(layers) = true;
 medTermFlag = false; %Flag to indicate if we need to create medium term portfolios
 
 %First check if portfolio is specified. If not, create one at random (original code)
@@ -70,7 +74,10 @@ if isempty(portfolio)
         if(~portfolio(nextElement))  %if this one isn't already in the portfolio (e.g., it got drawn in as a prereq in a previous iteration)
             %make a temporary portfolio for consideration
             tempPortfolio = portfolio;
-            tempPortfolio(nextElement) = true;    
+            tempPortfolio(nextElement) = true;
+            %a stacked prerequisite comes in alongside (drawing Ag 2 brings
+            %Ag 1), as in the Bangladesh design (Step 1c)
+            tempPortfolio = addStackedPrereqs(tempPortfolio, prereqs);
             timeUse = timeCalc(constraints, tempPortfolio, modelParameters);
             timeExceedance = sum(sum(timeUse > 1)) > 0;
 
@@ -84,9 +91,11 @@ if isempty(portfolio)
             end
         end
         
-        if ~any(portfolio)
-            disp('Empty portfolio')
-        end
+        % if ~any(portfolio)
+        %     disp('Empty portfolio');
+        % else
+        %     disp('Not Empty');
+        % end
     end
     
     %Now, if aspirations flag is turned on, check if portfolio has any non-selectable, aspirational elements 
@@ -135,6 +144,8 @@ if isempty(portfolio)
                 else
                     samplePortfolio(tempLayers) = false;
                 end
+                %anything stacked on a removed layer goes too (Step 1c)
+                samplePortfolio = enforcePrereqs(samplePortfolio, prereqs, true(size(samplePortfolio)));
                 
                 timeUse = timeCalc(constraints, samplePortfolio, modelParameters);
                 timeRemaining = 1 - timeUse;    
@@ -144,18 +155,20 @@ if isempty(portfolio)
             selectableLayers = selectable & ~samplePortfolio;
             
             while sum(timeRemaining) > 0 && any(selectableLayers)    
-                tempLayers = find(selectableLayers,1);
-                
-                if length(tempLayers) > 1    
-                    indexS = datasample(tempLayers,1); 
-                else
-                    indexS = tempLayers;
+                %draw a remaining selectable layer at random (Step 1c: this
+                %was find(...,1), which always took the lowest-numbered one),
+                %and add it, with any stacked prerequisite, only if it fits
+                tempLayers = find(selectableLayers);
+                indexS = tempLayers(randi(length(tempLayers)));
+                selectableLayers(indexS) = false;
+                tempPortfolio = samplePortfolio;
+                tempPortfolio(indexS) = true;
+                tempPortfolio = addStackedPrereqs(tempPortfolio, prereqs);
+                timeUse = timeCalc(constraints, tempPortfolio, modelParameters);
+                if ~any(timeUse(:) > 1)
+                    samplePortfolio = tempPortfolio;
+                    timeRemaining = 1 - timeUse;
                 end
-                
-                samplePortfolio(indexS) = true;    
-                timeUse = timeCalc(constraints, samplePortfolio, modelParameters);              
-                timeRemaining = 1 - timeUse;    
-                selectableLayers(indexS) = false;        
             end
         
 
@@ -184,7 +197,7 @@ if isempty(portfolio)
             %If agent doesn't have aspirations but needs to fill out planning
             %horizon, OR has aspirations but can't afford them after initial
             %training, set medium term high-fidelity portfolio
-            if any(aspirations) && agentResources < utilityCosts(indAspiration)
+            if any(aspirations) && agentResources < layerCosts(indAspiration)   %(Step 2: the cost of entering it here, see layerEntryCosts)
                 medTermFlag = true;
             elseif ~any(aspirations) && (highfidelityDuration < numPeriodsEvaluate)
                 medTermFlag = true;
@@ -194,24 +207,35 @@ if isempty(portfolio)
                 %Re-assess which layers are selectable after high-fidelity duration
                 tempPortfolio = samplePortfolio;
 
-                selectableLayers = selectableFlag(prereqs, accesscodes, utilityCosts, agentTraining, newTraining, tempPortfolio, agentResources, utilityDuration(:,2));
-                tempPortfolio(~selectableLayers) = false;
+                %(Step 1c) judge selectability with the certifications the
+                %agent will hold by then, not the ones it holds now
+                certifiedLater = logical(agentTraining(:)) | newTraining(:) >= max(1, utilityDuration(:,1));
+                selectableLayers = selectableFlag(prereqs, accesscodes, utilityCosts, certifiedLater, newTraining, tempPortfolio, agentResources, utilityDuration(:,2));
+                tempPortfolio = enforcePrereqs(tempPortfolio, prereqs, selectableLayers);
 
                 timeUse = timeCalc(constraints, tempPortfolio, modelParameters);
                 timeRemaining = 1 - timeUse;
                 %Re-iterate to identify any additional selectable layers that agent can deploy
 
-                while sum(timeRemaining) > 0 && any(selectableLayers)    
-                    indexS = datasample(find(selectableLayers,1),1);    
-                    tempPortfolio(indexS) = true; 
-                    timeUse = timeCalc(constraints, tempPortfolio, modelParameters);
-                    timeRemaining = 1 - timeUse;    
-                    selectableLayers(indexS) = false;    
+                availableLayers = selectableLayers & ~tempPortfolio;
+                while sum(timeRemaining) > 0 && any(availableLayers)
+                    %random draw, stacked prerequisites, only if it fits (Step 1c)
+                    candidates = find(availableLayers);
+                    indexS = candidates(randi(length(candidates)));
+                    availableLayers(indexS) = false;
+                    trialPortfolio = tempPortfolio;
+                    trialPortfolio(indexS) = true;
+                    trialPortfolio = addStackedPrereqs(trialPortfolio, prereqs);
+                    timeUse = timeCalc(constraints, trialPortfolio, modelParameters);
+                    if ~any(timeUse(:) > 1)
+                        tempPortfolio = trialPortfolio;
+                        timeRemaining = 1 - timeUse;
+                    end
                 end
 
                 %Set medium Duration as minimum of (i) time required to acquire enough resources for aspiration, or remaining time left that agent has in their time horizon
                 if any(aspirations)
-                    accumulatingDuration = min(ceil((utilityCosts(indAspiration) - agentResources) / newIncome), (numPeriodsEvaluate - highfidelityDuration)); 
+                    accumulatingDuration = min(ceil((layerCosts(indAspiration) - agentResources) / newIncome), (numPeriodsEvaluate - highfidelityDuration)); 
                 else
                     accumulatingDuration = numPeriodsEvaluate - highfidelityDuration;
                 end
@@ -249,6 +273,7 @@ if isempty(portfolio)
                 potentialAspirations(find(prereqs(:,selectedLayers(indexI)))') = true;
             end
         
+            potentialAspirations = potentialAspirations & knownLayers;   %(Step 2, #3)
             indAspiration = find(potentialAspirations);
         
             %While there are still potential aspirations, but none has been
@@ -282,6 +307,7 @@ if isempty(portfolio)
     %If portfolio layers are already specified    
     else
         portfolio = logical(portfolio(1:size(constraints,1))');
+        portfolio = addStackedPrereqs(portfolio, prereqs); %(Step 1c)
 
         %Find selectable layers. If there are none (e.g. agent is in debt), choose least costly layer
         selectableLayers = find(selectable);
@@ -301,12 +327,13 @@ if isempty(portfolio)
                 %make a temporary portfolio for consideration
                 tempPortfolio = portfolio;
                 tempPortfolio(nextElement) = true;
+                tempPortfolio = addStackedPrereqs(tempPortfolio, prereqs); %(Step 1c)
                 timeUse = timeCalc(constraints, tempPortfolio, modelParameters);    
-                timeExceedance = sum(sum(timeUse > 1)) > 0;
+                timeExceedance = sum(sum(timeUse > 1)) > 0 || ~all(selectable(tempPortfolio));
 
                 %Add to portfolio if time is not exceeded
                 if(~timeExceedance)
-                    portfolio(nextElement) = true;
+                    portfolio = tempPortfolio;
                     timeUse = timeCalc(constraints, portfolio, modelParameters);
                     %remove any that are OBVIOUSLY over the limit, though this won't
                     %catch any that have other time constraints tied to prereqs
@@ -332,9 +359,10 @@ if isempty(portfolio)
             numLayers = length(selectedLayers);
     
             for indexI = 1:1:numLayers
-                potentialAspirations(find(prereqs(:,selectedLayers(indexI)),1)) = true;
+                potentialAspirations(find(prereqs(:,selectedLayers(indexI)))') = true; %(Step 1c: was find(...,1), which only ever found the layer itself)
             end
 
+            potentialAspirations = potentialAspirations & knownLayers;   %(Step 2, #3)
             indAspiration = find(potentialAspirations);
         
             %While there are still potential aspirations, but none has been selected yet
@@ -361,6 +389,7 @@ if isempty(portfolio)
             % high-fidelty duration to numPeriodsEvaluate
             if all(~aspiration)
                 highfidelityDuration = numPeriodsEvaluate;
+                portfolioSets(1, end-1) = highfidelityDuration;   %(Step 6, I6) the row was left with the old duration
             end
         
             aspirationDuration = numPeriodsEvaluate - highfidelityDuration;
@@ -368,16 +397,25 @@ if isempty(portfolio)
         end
 end
 
-if sum(portfolioSets(:,end-1),1) > numPeriodsEvaluate
-    disp('Error with length of portfolio sets in createPortfolio')
-    testForecast = sum(portfolioSets(:,end-1),1)
-    testForecastPortfolio = portfolioSets
-end
+% if sum(portfolioSets(:,end-1),1) > numPeriodsEvaluate
+%     disp('Error with length of portfolio sets in createPortfolio')
+%     testForecast = sum(portfolioSets(:,end-1),1);
+%     testForecastPortfolio = portfolioSets;
+% end
+% 
+% %Test for empty portfolios
+% if ~any(portfolioSets(1,1:end-2))
+%     test = 'empty portfolio in createPortfolio';
+% end
 
-%Test for empty portfolios
-if ~any(portfolioSets(1,1:end-2))
-    test = 'empty portfolio in createPortfolio'
-end
+%(Step 2, D9) hand the plan back as a struct array, one element per stage
+%(see makePlan), so no caller reads durations or flags from columns. Rows
+%built above are [layers duration fidelity], fidelity 0 = aspiration. The
+%caller sets the location.
+numLayersHere = size(constraints, 1);
+portfolioSets = makePlan(portfolioSets(:, 1:numLayersHere), portfolioSets(:, numLayersHere + 1), ...
+    portfolioSets(:, numLayersHere + 2) == 0, NaN);
+portfolioSets = normalizePlanDurations(portfolioSets, numPeriodsEvaluate);   %(Step 6, I6) whatever path built it
 
 end
 

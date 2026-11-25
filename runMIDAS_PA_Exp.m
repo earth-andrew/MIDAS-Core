@@ -3,7 +3,6 @@ function runMIDASExperiment()
 clear functions
 clear classes
 
-addpath('./Override_Core_MIDAS_Code');
 addpath('./Application_Specific_MIDAS_Code');
 addpath('./Core_MIDAS_Code');
 

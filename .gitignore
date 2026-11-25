@@ -1,0 +1,4 @@
+# MATLAB autosaves and macOS files
+*.asv
+*.m~
+.DS_Store

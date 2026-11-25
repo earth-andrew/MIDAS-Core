@@ -42,6 +42,7 @@ classdef Agent < handle
 
        %incomeLayersTest
        currentPortfolio
+       currentPlan          %(D9) struct array of stages, see makePlan; currentPortfolio = currentPlan(1).layers
        currentAspiration
        currentFidelity
        firstPortfolio
@@ -52,6 +53,8 @@ classdef Agent < handle
        currentSharedIn
        lastIntendedShareIn
        moveHistory
+       effortAccrued %(Step 6b, D11) locations x layers: effort put in this season, per place
+       recentLocationsLeft %(Step 6b, M11) rows [location quarterLeft], most recent first
 
        %agent preferences
        incomeShareFraction
@@ -74,11 +77,17 @@ classdef Agent < handle
        numPeriodsMemory
        discountRate
        rValue
+       aspirationOptimism   %(Step 2) 1 = value an aspiration at the best known place, 0 = the average
        bList
        prospectLoss
+       lossCurvature %prospect-theory exponent on losses (NaN: same as on gains, 1 - rValue); see prospectValue
        placeAttachment
        placeAttachmentGrow
        placeAttachmentDecay
+       homeValue            %(Step 10) worth of being fully at home, per quarter, in income units (homeValue.m)
+       attachmentStarted    %(Step 10) false until updateAttachment has set the starting attachment
+       optionLog            %(Step 12, measurement) one row per decision: the options faced (optionStatsFinish)
+       lastOptions          %(Step 12, measurement) the last row of optionLog
    end
    
    events

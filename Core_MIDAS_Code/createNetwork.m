@@ -58,7 +58,10 @@ connectionList = connectionList(randperm(length(connectionList)));
 
 %other vars to be used
 agentLocations = [agentList.matrixLocation];
-agentLayers = vertcat(agentList.currentPortfolio);
+%(Step 1c) use the layers held now (first row of each plan); a plan can
+%already have several stages at this point, so the rows differ in shape
+nL = numel(agentList(1).currentAspiration);
+agentLayers = cell2mat(arrayfun(@(a) double(a.currentPortfolio(1, 1:nL)), agentList(:), 'UniformOutput', false));
 
 %cycle through each connection and make it 
 for indexI = 1:length(connectionList)
@@ -85,7 +88,7 @@ for indexI = 1:length(connectionList)
     distanceWeight = distanceMatrix(currentAgent.matrixLocation,agentLocations);
         
     %create a list of shared layers (in same location)
-    layerWeight = currentAgent.currentPortfolio * ((agentLocations == currentAgent.matrixLocation)'*ones(1,size(agentLayers,2)))';
+    layerWeight = currentAgent.currentPortfolio(1, 1:nL) * ((agentLocations == currentAgent.matrixLocation)'*ones(1,size(agentLayers,2)))';
     
     %identify the new network link using the appropriate function for this
     %simulation
