@@ -31,6 +31,24 @@ The Bangladesh calibration was made with the earlier code.
 - **Tests**: unit tests for every fix, and ten rule checks counted every
   quarter.
 
+## Demographic inputs (30 November 2026)
+
+A test of the data path (a Senegal map from shape files, with population,
+mortality and fertility files; `tests/testDemography.m`) found four problems:
+
+| | What was wrong | What the code does now |
+|---|---|---|
+| Shape-file maps | `createMapFromSHP` and `visualizeMap` used `setpostn` and `setltln`, removed from recent Mapping Toolbox releases, so no shape-file map could be built | The same calculations in `geoCellOf` and `geoCellCenter` |
+| Starting sex | The share of men in a region was applied as the share of women | Men are drawn with the region's share of men |
+| Age bins in rate tables | Each mortality or fertility rate was placed at its bin's upper age and interpolated between bins: mortality at ages 1-4 came out about 5 times the table's rate (the infant rate leaked in), and fertility ramped up from zero across ages 15-19 | Each row applies across its whole age bin (`ageBinSteps`) |
+| Age bins in population files | A bin X_Y was taken to end at age Y, so agents were drawn about a year too young | Bins end at Y + 1 |
+
+With the fixes, simulated deaths and births match the tables within sampling
+noise. `agentSummary` now also records each agent's age, sex and time of birth.
+The Senegal population extract in `Data/` is corrupted (counts have lost their
+decimal points) and should not be used; the test uses a synthetic file,
+`tests/data/synthetic_pop_senegal.csv`.
+
 ## Faults fixed
 
 | | What was wrong | What the code does now |

@@ -106,10 +106,17 @@ if(~isempty(modelParameters.survivalFile))
     else
         survivalTable = readtable(modelParameters.survivalFile);
     end
-    agePointsSurvival = (survivalTable.MaxAge)';
-    survivalRate = ones(height(locations),1) * (survivalTable.Male)';
-    survivalRate(:,:,2) = ones(height(locations),1) * (survivalTable.Female)';
-    survivalRate = 1 - survivalRate;
+    %(Demography, 30 Nov 2026) each row is the annual probability of death
+    %for whole years from the previous row's MaxAge + 1 to its own MaxAge
+    %(the first row: ages 0 to its MaxAge), applied across the whole bin
+    %(ageBinSteps) rather than interpolated between bins
+    maxAge = (survivalTable.MaxAge)';
+    lowAge = [0 maxAge(1:end-1) + 1];
+    nL = height(locations);
+    [agePointsSurvival, maleSurvival] = ageBinSteps(lowAge, maxAge, 1 - (survivalTable.Male)');
+    [~, femaleSurvival] = ageBinSteps(lowAge, maxAge, 1 - (survivalTable.Female)');
+    survivalRate = ones(nL, 1) * maleSurvival;
+    survivalRate(:,:,2) = ones(nL, 1) * femaleSurvival;
 else
     agePointsSurvival = agePointsPopulation;
     survivalRate = 1 - rand(height(locations),size(agePointsSurvival,2),2) / modelParameters.randDeath;  %this gives annual likelihood of death up to 2% for all ages, places, and genders
@@ -121,10 +128,11 @@ if(~isempty(modelParameters.fertilityFile))
     else
         fertilityTable = readtable(modelParameters.fertilityFile);
     end
-    agePointsFertility = (fertilityTable.MaxAge)';
-    agePointsFertility = [fertilityTable.MinAge(1) agePointsFertility];
-    fertilityRate = ones(height(locations),1) * (fertilityTable.Births)' / 1000; %this data is births per 1000 women
-    fertilityRate = [zeros(height(locations),1) fertilityRate];
+    %(Demography, 30 Nov 2026) births per 1000 women for whole years MinAge
+    %to MaxAge, applied across the whole bin (ageBinSteps); no births
+    %outside the bins
+    [agePointsFertility, fertilityByAge] = ageBinSteps(fertilityTable.MinAge, fertilityTable.MaxAge, (fertilityTable.Births)' / 1000);
+    fertilityRate = ones(height(locations),1) * fertilityByAge;
 else
     agePointsFertility = [0 10 15 49 100];
     fertilityRate = rand(height(locations),size(agePointsFertility,2)) / modelParameters.randBirth;  %this gives annual likelihood of birth up to 10%
@@ -149,9 +157,9 @@ end
 
 function upper = binUpperAges(names)
 %binUpperAges  Age-bin column names of the form maleX_Y / femaleX_Y (or
-%   maleX): the upper age Y of each bin (X if there is no _Y)
+%   maleX): the upper edge of each bin, Y + 1 (X + 1 if there is no _Y)
 upper = zeros(1, numel(names));
 for k = 1:numel(names)
     ages = regexp(names{k}, '\d+', 'match');
-    upper(k) = str2double(ages{end});
+    upper(k) = str2double(ages{end}) + 1;   %(Demography, 30 Nov 2026) a bin X_Y holds whole years X to Y, so ages up to Y + 1 (was Y: agents drawn about a year too young)
 end

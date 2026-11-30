@@ -151,7 +151,7 @@ catch
         idCount = max(max(tempLayer)) + mapParameters.colorSpacing;
     end
 
-    [listY,listX] = setpostn(tempMap,r1,[shapeData(:).Latitude],[shapeData(:).Longitude]);
+    [listY,listX] = geoCellOf(tempMap,r1,[shapeData(:).Latitude],[shapeData(:).Longitude]);
 
     indexLocations = sub2ind([sizeY sizeX], listY, listX);
     

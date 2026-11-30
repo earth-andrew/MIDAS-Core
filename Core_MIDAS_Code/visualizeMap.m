@@ -45,8 +45,8 @@ for indexI = 1:length(agentList)
             
             if(fade > 0)
                 if(~isempty(mapParameters.r1)) %from shapefile
-                    [startPointsX,startPointsY] = setltln(currentMap,mapParameters.r1,startPointsX, startPointsY);
-                    [endPointsX,endPointsY] = setltln(currentMap,mapParameters.r1,endPointsX, endPointsY);
+                    [startPointsX,startPointsY] = geoCellCenter(currentMap,mapParameters.r1,startPointsX, startPointsY);
+                    [endPointsX,endPointsY] = geoCellCenter(currentMap,mapParameters.r1,endPointsX, endPointsY);
                     if(~isempty(startPointsX))
                         %plot them using patchline so that they can be translucent
                         %patchline([startPointsY endPointsY],[startPointsX endPointsX],(maxColor+1) * ones(size(startPointsY,1),2),'EdgeColor',[0 0 0],'EdgeAlpha',fade);
@@ -74,8 +74,8 @@ for indexI = 1:length(agentList)
             startPointsY = ones(length(endPointsY),1) * currentAgent.visY;
 
             if(~isempty(mapParameters.r1)) %from shapefile
-                [startPointsX,startPointsY] = setltln(currentMap,mapParameters.r1,startPointsX, startPointsY);
-                [endPointsX,endPointsY] = setltln(currentMap,mapParameters.r1,endPointsX, endPointsY);
+                [startPointsX,startPointsY] = geoCellCenter(currentMap,mapParameters.r1,startPointsX, startPointsY);
+                [endPointsX,endPointsY] = geoCellCenter(currentMap,mapParameters.r1,endPointsX, endPointsY);
                 maxColor = max(max(currentMap));
                 if(~isempty(startPointsX))
                     %plot them using patchline so that they can be translucent
@@ -95,7 +95,7 @@ end
 
 %mark out agent locations 
 if(~isempty(mapParameters.r1)) %from shapefile
-    [x,y] = setltln(currentMap, mapParameters.r1, [agentList.visX],[agentList.visY]);
+    [x,y] = geoCellCenter(currentMap,mapParameters.r1, [agentList.visX],[agentList.visY]);
     plot3(y,x,(maxColor+1) * ones(size(x,2),1),'ro','MarkerSize',2,'MarkerFaceColor','r');
 else
     y = [agentList.visY];
