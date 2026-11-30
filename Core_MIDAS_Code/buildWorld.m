@@ -53,6 +53,42 @@ utilityVariables.nExpected = nExpected;
 utilityVariables.hardSlotCountYN = hardSlotCountYN;
 utilityVariables.hasOpenSlots = false(size(hardSlotCountYN));
 
+%(30 Nov 2026) capacity that changes over time: a capacity table (shares
+%of working-age residents by livelihood, optionally by Year and Region),
+%and/or capacity following each place's working-age population. Without
+%either, capacity stays as the application set it, as before.
+capacityFile = []; if isfield(modelParameters, 'capacityFile'), capacityFile = modelParameters.capacityFile; end
+followsPop = isfield(modelParameters, 'capacityFollowsPopulation') && modelParameters.capacityFollowsPopulation > 0;
+if ~isempty(capacityFile) || followsPop
+    regionCol = 'ADM2_PCODE'; if isfield(modelParameters, 'regionIDColumn') && ~isempty(modelParameters.regionIDColumn), regionCol = modelParameters.regionIDColumn; end
+    startYear = 0; if isfield(modelParameters, 'simulationStartYear') && ~isempty(modelParameters.simulationStartYear), startYear = modelParameters.simulationStartYear; end
+    stepYears = startYear + (0:modelParameters.timeSteps - 1) / modelParameters.cycleLength;
+    numLayersHere = size(nExpected, 2);
+    % expected working-age population of each place at the start
+    nLoc = size(nExpected, 1);
+    placeShare = locationLikelihood(:); placeShare(2:end) = placeShare(2:end) - placeShare(1:end-1);
+    pts = agePointsPopulation(:)'; if pts(1) ~= 0, pts = [0 pts]; end
+    adultShare = zeros(nLoc, 1);
+    for indexL = 1:nLoc
+        for sex = 1:2
+            cum = ageLikelihood(indexL, :, sex); if numel(cum) < numel(pts), cum = [0 cum]; end
+            pSex = genderLikelihood(indexL); if sex == 2, pSex = 1 - pSex; end
+            adultShare(indexL) = adultShare(indexL) + pSex * (1 - interp1(pts, cum, min(modelParameters.ageDecision, pts(end))));
+        end
+    end
+    cs.expectedWorkingAge = placeShare * modelParameters.numAgents .* adultShare;
+    cs.baseCapacity = nExpected;
+    cs.followsPopulation = followsPop;
+    cs.share = nan(nLoc, numLayersHere);
+    if ~isempty(capacityFile)
+        names = {}; if isfield(modelParameters, 'livelihoodNames'), names = modelParameters.livelihoodNames; end
+        cs.share = readCapacityTable(capacityFile, locations, regionCol, stepYears, numLayersHere, names);
+    end
+    cs.layoffRule = 'random'; if isfield(modelParameters, 'layoffRule') && ~isempty(modelParameters.layoffRule), cs.layoffRule = modelParameters.layoffRule; end
+    utilityVariables.capacitySchedule = cs;
+    utilityVariables.nExpected = capacityAt(cs, 1, cs.expectedWorkingAge);
+end
+
 %(Step 2, D5) which livelihoods exist where: all, unless
 %modelParameters.layerUnavailable lists [location layer] pairs. An
 %unavailable livelihood pays nothing there and is never offered there.

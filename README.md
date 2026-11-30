@@ -79,9 +79,12 @@ Start from a toy and replace what the application needs to differ:
    which livelihoods exist where (`layerUnavailable`).
 3. **Map and people.** `buildWorld.m` builds the map (random, or from shape
    files with `createMapFromSHP.m`) and the population (`buildDemography.m`
-   reads census-style tables). The toy worlds use the random map; building
-   from an application's data has not been re-tested since the changes in
-   `CHANGES.md`, so check that step with the rule checks on.
+   reads census-style population, mortality and fertility tables). Mortality,
+   fertility and livelihood capacity (`capacityFile`) may change over time
+   and by region: give values at time points in a `Year` column and they are
+   interpolated (see `CHANGES.md`). The toy worlds use the random map;
+   `tests/testDemography.m` builds a world from shape files and tables. Check
+   an application's own data with the rule checks on.
 4. **Consumption and shocks.** `subsistenceNeed.m` sets what each agent must
    spend per quarter (default none); `shockExperiment`, `shockNation`,
    `shockSteps` and `shockFactor` set a farm or all-sector income shock.
