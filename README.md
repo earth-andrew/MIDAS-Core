@@ -7,7 +7,8 @@ now, what to save or train for, what to aspire to) at their own place or one
 they know of, valued with prospect theory. Moving, entering livelihoods,
 schooling and capacity limits all cost something; networks carry information
 and income sharing. The model is described in the ODD+D protocol
-(`ODD+D_MIDAS_Nov27_2018.pdf`); `CHANGES.md` lists every change to the core
+(`ODD+D.md`; the 2018 version, `ODD+D_MIDAS_Nov27_2018.pdf`, describes the
+model before the 2026 revision); `CHANGES.md` lists every change to the core
 mechanisms since then.
 
 Requires MATLAB (developed and tested on R2024a). The
