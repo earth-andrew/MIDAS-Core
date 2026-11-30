@@ -55,7 +55,7 @@ This protocol describes the MIDAS core model as it stands on `main` of this repo
 
 Each quarter, in this order (`midasMainLoop.m`):
 
-1. Network ties decay by `decayPerStep`; live occupancy of every livelihood at every place is counted.
+1. Network ties decay by `decayPerStep`. When capacity changes over time (a capacity table, or capacity following population), this quarter's capacity is set and, where a hard-capped livelihood now has more holders than places, the excess are laid off (Submodel 1). Live occupancy of every livelihood at every place is counted.
 2. Living agents are visited once each, in a new random order. For each agent:
     1. Age by a quarter; survive or die (age-, sex- and place-specific rates).
     2. Update beliefs about openings (fading with the age of the information) and record openings in livelihoods it holds.
@@ -196,7 +196,7 @@ Random: initial place, age and sex; traits; births and deaths; order in which ag
 
 ### III.iii Input data
 
-Applications may supply time-varying base incomes for each livelihood at each place (scenarios, shocks), population tables, age- and sex-specific survival and fertility, age-specific preference scalings (`agePreferencesFile`), moving and remittance costs, and map shape files. The toy worlds use none of these except the age-preference file; their incomes are set in `createUtilityLayers.m` (unskilled 1, 2 and skilled pay 10, 20, 30 a year spread over four quarters; farm 1 and 2 pay 10 and 20 a year in the fourth quarter only; school pays nothing).
+Applications may supply time-varying base incomes for each livelihood at each place (scenarios, shocks), population tables, age- and sex-specific survival and fertility (optionally by year and region), capacity of each livelihood as a share of working-age residents (optionally by year and region; `capacityFile`), age-specific preference scalings (`agePreferencesFile`), moving and remittance costs, and map shape files. Tables with a `Year` column are interpolated linearly between time points and held constant outside them; a shock is written as two adjacent time points. `simulationStartYear` (0) is the year of step 1. A `Region` column names a region in `regionIDColumn` or `all`, and a region's own rows override `all`. The toy worlds use none of these except the age-preference file; their incomes are set in `createUtilityLayers.m` (unskilled 1, 2 and skilled pay 10, 20, 30 a year spread over four quarters; farm 1 and 2 pay 10 and 20 a year in the fourth quarter only; school pays nothing).
 
 ### III.iv Submodels
 
@@ -208,7 +208,7 @@ Each submodel names the function that implements it.
 y_{i,l,t} = b_{i,l,t}\,\frac{mN}{\max\bigl(0,\; n - mN\bigr)\,k + mN}
 ```
 
-with *n* the number of holders (seasonal payouts count holders by the share of the season they worked), *k* = `utility_k` (4) and *m* = `utility_m` (1). Uncrowded livelihoods pay base exactly; a livelihood with capacity 0 pays nothing (M10). Skilled work and school are hard caps: agents can enter only while a place is open.
+with *n* the number of holders (seasonal payouts count holders by the share of the season they worked), *k* = `utility_k` (4) and *m* = `utility_m` (1). Uncrowded livelihoods pay base exactly; a livelihood with capacity 0 pays nothing (M10). Skilled work and school are hard caps: agents can enter only while a place is open. Capacity can change over time: from a capacity table (*N* = share × working-age residents, by year and region) and/or in proportion to each place's working-age population (`capacityFollowsPopulation`). When a hard-capped livelihood shrinks below its holders, the excess holders lose it at the start of the quarter, chosen at random or, with `layoffRule = 'seniority'`, least experience first.
 
 **2. Seasonal income must be earned** (D11; `seasonalSetup`, `accrueSeason`, `seasonMultiplier`; `earnedSeasonalIncome` = 1). A seasonal livelihood (farming in Toy A: works quarters 2–3, pays in quarter 4) accrues effort at a place while held there. A payout pays min(1, effort put in / effort required) of the full amount, and the season starts again. Plans are valued the same way: a payout counts in proportion to the effort the plan can put in before it.
 
@@ -268,7 +268,7 @@ A_i \leftarrow A_i + g\,e_i\,(1 - A_i) - d\,A_i
 
 where exposure *e<sub>i</sub>* is 1 at the place the agent lives plus `socialAttachmentWeight` × the share of its tie strength at place *i* (0 by default). *g* and *d* come from half-lives: `attachHalfLifeYears` (5) to reach half attachment, `forgetHalfLifeYears` (20) to halve it. *A* starts at 1 at the birth or starting place. Attachment enters plan value as a home value *h A<sub>i</sub>* per quarter (`homeValueMean`, 0.5, in income units). The original multiplier is kept as `placeAttachmentModel = 'legacy'`.
 
-**10. Demography** (main loop, `buildDemography`). Survival and fertility are annual rates by age, sex and place, converted to quarterly. A newborn joins its mother's place and network, starts inert (holds no livelihood) until `ageDecision` (15), and learns from `ageLearn` (10).
+**10. Demography** (main loop, `buildDemography`). Survival and fertility are annual rates by age, sex and place, converted to quarterly. Each table row applies across its whole age bin; rates may change over time and by region (III.iii). A newborn joins its mother's place and network, starts inert (holds no livelihood) until `ageDecision` (15), and learns from `ageLearn` (10).
 
 **11. Experience and certification** (`gainExperience`, `selectableFlag`, `enforcePrereqs`). Every living agent gains a quarter of experience in each livelihood it holds each quarter; experience of at least the livelihood's minimum duration certifies it (school 16 quarters by default). Completed prerequisites (school for skilled work, unskilled 1 for unskilled 2) must be certified; stacked ones (farm 1 under farm 2) must be held alongside.
 
@@ -317,6 +317,10 @@ Defaults from `readParameters.m`; Toy A values where `tests/toyConfig.m` overrid
 | `aspirationsFlag` | Plans may build toward livelihoods not yet open | 1 | 1 (Toy B: 0) |
 | `capacityShare` | Capacity per livelihood, share of place population | 0.4 0.15 0.05 0.4 0.2 0.1 | |
 | `utility_k` / `utility_m` | Crowding penalty / capacity multiple | 4 / 1 | |
+| `capacityFile` | Capacity table (shares of working-age residents) | none | |
+| `capacityFollowsPopulation` | Capacity follows working-age population | 0 | |
+| `layoffRule` | Who loses a shrinking capped livelihood | random | seniority |
+| `simulationStartYear` | Year of step 1, for tables with a Year column | 0 | |
 | `smallFarmCost` / `largeFarmCost` / `educationCost` | Access costs of farm 1 / farm 2 / school | 10 / 20 / 0 | 10 / 20 / 5 |
 | `schoolLength` | Length of school, quarters | 16 | |
 | `movingAdminCosts` | Moving cost by border crossed (none, place, region, nation) | 0 0 0 0 | 0 5 10 20 |

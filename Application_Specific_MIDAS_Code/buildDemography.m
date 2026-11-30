@@ -44,13 +44,25 @@ function [locationLikelihood, genderLikelihood, ageLikelihood, survivalRate, fer
 
 %make locationLikelihood - if there is no data, let the likelihood be
 %uniform random
+%(30 Nov 2026) the column naming regions in the population file and in
+%region-specific rate tables (the map's locations carry it as source_<name>),
+%and the year of each model step, for rate tables with a Year column
+regionCol = 'ADM2_PCODE';
+if isfield(modelParameters, 'regionIDColumn') && ~isempty(modelParameters.regionIDColumn), regionCol = modelParameters.regionIDColumn; end
+startYear = 0;
+if isfield(modelParameters, 'simulationStartYear') && ~isempty(modelParameters.simulationStartYear), startYear = modelParameters.simulationStartYear; end
+stepYears = startYear;
+if isfield(modelParameters, 'timeSteps') && isfield(modelParameters, 'cycleLength')
+    stepYears = startYear + (0:modelParameters.timeSteps - 1) / modelParameters.cycleLength;
+end
+
 if(~isempty(modelParameters.popFile))
     if(ispc)
         popTable = readtable(modelParameters.popFile,'UseExcel',false);
     else
         popTable = readtable(modelParameters.popFile);
     end
-    popTable = join(popTable,locations,'LeftKeys',{'ADM2_PCODE'},'RightKeys',{'source_ADM2_PCODE'});
+    popTable = join(popTable,locations,'LeftKeys',{regionCol},'RightKeys',{['source_' regionCol]});
 
     %(Step 8, F18-F20) compute every count and profile in the table's own
     %row order, then put each array into map order exactly once with
@@ -101,38 +113,19 @@ else
 end
 
 if(~isempty(modelParameters.survivalFile))
-    if(ispc)
-        survivalTable = readtable(modelParameters.survivalFile,'UseExcel',false);
-    else
-        survivalTable = readtable(modelParameters.survivalFile);
-    end
-    %(Demography, 30 Nov 2026) each row is the annual probability of death
-    %for whole years from the previous row's MaxAge + 1 to its own MaxAge
-    %(the first row: ages 0 to its MaxAge), applied across the whole bin
-    %(ageBinSteps) rather than interpolated between bins
-    maxAge = (survivalTable.MaxAge)';
-    lowAge = [0 maxAge(1:end-1) + 1];
-    nL = height(locations);
-    [agePointsSurvival, maleSurvival] = ageBinSteps(lowAge, maxAge, 1 - (survivalTable.Male)');
-    [~, femaleSurvival] = ageBinSteps(lowAge, maxAge, 1 - (survivalTable.Female)');
-    survivalRate = ones(nL, 1) * maleSurvival;
-    survivalRate(:,:,2) = ones(nL, 1) * femaleSurvival;
+    %(Demography, 30 Nov 2026) annual probability of death by age bin and
+    %sex, applied across each bin; optionally by Year (interpolated in time)
+    %and Region (see readRateTable)
+    [agePointsSurvival, survivalRate] = readRateTable(modelParameters.survivalFile, 'survival', locations, regionCol, stepYears);
 else
     agePointsSurvival = agePointsPopulation;
     survivalRate = 1 - rand(height(locations),size(agePointsSurvival,2),2) / modelParameters.randDeath;  %this gives annual likelihood of death up to 2% for all ages, places, and genders
 end
 
 if(~isempty(modelParameters.fertilityFile))
-    if(ispc)
-        fertilityTable = readtable(modelParameters.fertilityFile,'UseExcel',false);
-    else
-        fertilityTable = readtable(modelParameters.fertilityFile);
-    end
-    %(Demography, 30 Nov 2026) births per 1000 women for whole years MinAge
-    %to MaxAge, applied across the whole bin (ageBinSteps); no births
-    %outside the bins
-    [agePointsFertility, fertilityByAge] = ageBinSteps(fertilityTable.MinAge, fertilityTable.MaxAge, (fertilityTable.Births)' / 1000);
-    fertilityRate = ones(height(locations),1) * fertilityByAge;
+    %(Demography, 30 Nov 2026) births per 1000 women a year by age bin,
+    %applied across each bin, none outside; optionally by Year and Region
+    [agePointsFertility, fertilityRate] = readRateTable(modelParameters.fertilityFile, 'fertility', locations, regionCol, stepYears);
 else
     agePointsFertility = [0 10 15 49 100];
     fertilityRate = rand(height(locations),size(agePointsFertility,2)) / modelParameters.randBirth;  %this gives annual likelihood of birth up to 10%

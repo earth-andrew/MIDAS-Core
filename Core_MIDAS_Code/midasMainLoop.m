@@ -52,6 +52,8 @@ if debugChecks
 end
 
 aspState = struct();   %(Step 12)
+layoffHistory = zeros(numLocations, numLayers, modelParameters.timeSteps);   %(30 Nov 2026) used with a capacity schedule
+capacityHistory = zeros(numLocations, numLayers, modelParameters.timeSteps);
 for indexT = 1:modelParameters.timeSteps
     
     %update the social network links ... cap any that swelled above 1 in
@@ -60,6 +62,25 @@ for indexT = 1:modelParameters.timeSteps
     mapVariables.network(mapVariables.network ~= 0) = max(0,mapVariables.network(mapVariables.network ~= 0) - networkParameters.decayPerStep);
         
     livingAgents = agentList(aliveList);
+
+    %(30 Nov 2026) capacity that changes over time (a capacity table, or
+    %capacity following the working-age population): this step's capacity,
+    %then layoffs where a capped livelihood now has more holders than places
+    if isfield(utilityVariables, 'capacitySchedule')
+        cs = utilityVariables.capacitySchedule;
+        workingAge = cs.expectedWorkingAge;
+        if cs.followsPopulation
+            adult = [livingAgents.age] >= modelParameters.ageDecision;
+            workingAge = accumarray([livingAgents(adult).matrixLocation]', 1, [numLocations 1]);
+        end
+        utilityVariables.nExpected = capacityAt(cs, indexT, workingAge);
+        [layoffsNow, laidOff] = applyLayoffs(livingAgents, utilityVariables, numLayers, cs.layoffRule);
+        for indexK = 1:size(laidOff, 1)
+            agentLayers(laidOff(indexK, 1), laidOff(indexK, 2)) = 0;
+        end
+        layoffHistory(:, :, indexT) = layoffsNow;
+        capacityHistory(:, :, indexT) = utilityVariables.nExpected;
+    end
 
     %(Step 6, D7) live occupancy of each livelihood at each place, kept up to
     %date as agents die, are born and decide during this quarter; entry to
@@ -96,7 +117,7 @@ for indexT = 1:modelParameters.timeSteps
         currentAgent.age = currentAgent.age + modelParameters.cyclesPerTimeStep;
 
         %draw number to see if agent survives to this timestep
-        agentSurvives = rand() < interp1([demographicVariables.agePointsSurvival], [demographicVariables.survivalRate(currentAgent.matrixLocation,:,currentAgent.gender)], currentAgent.age);
+        agentSurvives = rand() < interp1([demographicVariables.agePointsSurvival], [demographicVariables.survivalRate(currentAgent.matrixLocation,:,currentAgent.gender,min(indexT,end))], currentAgent.age);
 
         if(~agentSurvives)
 
@@ -144,7 +165,7 @@ for indexT = 1:modelParameters.timeSteps
 
         %draw number to see if (for female agents) agent gives birth
         if(currentAgent.gender == 2 && currentAgent.age >= modelParameters.ageDecision)
-            agentGivesBirth = rand() < interp1(demographicVariables.agePointsFertility, demographicVariables.fertilityRate(currentAgent.matrixLocation,:), currentAgent.age);
+            agentGivesBirth = rand() < interp1(demographicVariables.agePointsFertility, demographicVariables.fertilityRate(currentAgent.matrixLocation,:,min(indexT,end)), currentAgent.age);
             if(agentGivesBirth)
                 gender = 2 - (rand() > 0.5);  %let it be equally likely to be 1 or 2
                 age = 0;
@@ -509,6 +530,10 @@ outputs.countAgentsPerLayer = countAgentsPerLayer;
 outputs.migrations = migrations;
 outputs.mapVariables = mapVariables;
 outputs.inMigrations = inMigrations;
+if isfield(utilityVariables, 'capacitySchedule')   %(30 Nov 2026)
+    outputs.layoffs = layoffHistory;
+    outputs.capacity = capacityHistory;
+end
 outputs.outMigrations = outMigrations;
 outputs.migrationMatrix = migrationMatrix;
 outputs.averageExpectedOpening = averageExpectedOpening;

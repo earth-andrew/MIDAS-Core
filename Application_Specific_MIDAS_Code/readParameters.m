@@ -98,6 +98,11 @@ mapParameters.filePath = [];
 modelParameters.popFile = [];
 modelParameters.survivalFile = [];
 modelParameters.fertilityFile = [];
+modelParameters.simulationStartYear = 0;   %(30 Nov 2026) the year of model step 1, for tables with a Year column (0: years count from the start of the run)
+modelParameters.regionIDColumn = 'ADM2_PCODE';   %(30 Nov 2026) column naming regions in the population file and in region-specific tables
+modelParameters.capacityFile = [];          %(30 Nov 2026) capacity by livelihood as a share of working-age residents, optionally by Year and Region (readCapacityTable); [] = capacity as set in createUtilityLayers
+modelParameters.capacityFollowsPopulation = 0;   %(30 Nov 2026) 1: capacity follows each place's working-age population each step; 0: the expected starting population, as before
+modelParameters.layoffRule = 'random';      %(30 Nov 2026) when a capped livelihood shrinks below its holders: 'random' or 'seniority' (least experience in it goes first)
 modelParameters.agePreferencesFile = './Data/age_specific_params.xls';
 modelParameters.utilityDataPath = './Data';
 modelParameters.saveImg = true;

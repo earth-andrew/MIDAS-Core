@@ -49,6 +49,40 @@ The Senegal population extract in `Data/` is corrupted (counts have lost their
 decimal points) and should not be used; the test uses a synthetic file,
 `tests/data/synthetic_pop_senegal.csv`.
 
+## Inputs that change over time (30 November 2026)
+
+Mortality, fertility and the capacity of each livelihood can now change over
+time and differ by region. Without the new columns or options, runs are
+identical to before (checked on two toy worlds).
+
+- **Rule.** A table may give values at time points (a `Year` column). Values
+  are interpolated linearly between points and held constant before the first
+  and after the last (`interpInTime`). A sudden change (a shock) is written as
+  two time points a step apart. `simulationStartYear` (default 0) is the year
+  of step 1, so tables can use calendar years.
+- **Regions.** A `Region` column names a region in the map's
+  `regionIDColumn` (default `ADM2_PCODE`), or `all`. A region's own rows
+  override the `all` rows; an unknown region is an error.
+- **Mortality and fertility** (`readRateTable`). The same files as before,
+  with optional `Year` and `Region` columns.
+- **Capacity** (`capacityFile`, `readCapacityTable`). Columns `Livelihood`
+  (number or name), `Share` (capacity as a share of a place's working-age
+  residents), optional `Year` and `Region`. Livelihoods the table omits keep
+  the capacity set in `createUtilityLayers`. With
+  `capacityFollowsPopulation` = 1, capacity also follows each place's
+  working-age population each quarter (`capacityAt`).
+- **Layoffs** (`applyLayoffs`). When a hard-capped livelihood (skilled work,
+  school) shrinks below the number holding it, the excess holders lose it at
+  the start of the quarter. `layoffRule` chooses who: `random` (default) or
+  `seniority` (least experience in that livelihood goes first). Outputs gain
+  `layoffs` and `capacity` (place × livelihood × step) when a capacity
+  schedule is used.
+
+Base incomes were already free to change by place and quarter: the
+application sets them in `createUtilityLayers`.
+
+Tests: `tests/testTimeVarying.m`.
+
 ## Faults fixed
 
 | | What was wrong | What the code does now |
@@ -156,6 +190,11 @@ earlier value restores the earlier behaviour for that item (not the faults).
 | `earnedSeasonalIncome` | 1 | 0: whoever holds a seasonal livelihood at payout is paid in full |
 | `keepAnchorLocations` / `maxAnchorLocations` | 1 / 1 | 0: places left are seen again only by random draw |
 | `childrenInert` | 1 | 0: children given livelihoods at birth |
+| `simulationStartYear` | 0 | — (year of step 1, for tables with a Year column) |
+| `regionIDColumn` | `ADM2_PCODE` | Same column, fixed in the code |
+| `capacityFile` | [] (capacity from `createUtilityLayers`) | — |
+| `capacityFollowsPopulation` | 0 | — |
+| `layoffRule` | `random` | — (no layoffs: capacity did not change) |
 | `subsistenceCost` | 0 (no consumption) | — |
 | `creditMultiplier` | 0.3 (× access costs paid) | Same number, old cushion rule |
 | `forecastWholeYearsInMemory` | 1 | 0: whole years from any past quarter |
