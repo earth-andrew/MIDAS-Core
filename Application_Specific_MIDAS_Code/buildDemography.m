@@ -50,56 +50,47 @@ if(~isempty(modelParameters.popFile))
     else
         popTable = readtable(modelParameters.popFile);
     end
-    popTable.population = sum(popTable{:,2:end},2);
     popTable = join(popTable,locations,'LeftKeys',{'ADM2_PCODE'},'RightKeys',{'source_ADM2_PCODE'});
-    
-    %variable names with age bins are of form 'maleX_Y'
-    agePointsPopulationMale = popTable.Properties.VariableNames(startsWith(popTable.Properties.VariableNames,'male'));
-    agePointsPopulationMale = regexprep(agePointsPopulationMale,'male','');
-    for indexI = 1:size(agePointsPopulationMale,2)
-        try agePointsPopulationMale{indexI} = extractAfter(agePointsPopulationMale{indexI},strfind(agePointsPopulationMale{indexI},'_'));
-        end
-    end
-    agePointsPopulationMale = str2double(agePointsPopulationMale);
-    [agePointsPopulationMale, ageIndexMale] = sort(agePointsPopulationMale,'ascend');
-    
-    agePointsPopulationFemale = popTable.Properties.VariableNames(startsWith(popTable.Properties.VariableNames,'female'));
-    agePointsPopulationFemale = regexprep(agePointsPopulationFemale,'female','');
-    for indexI = 1:size(agePointsPopulationFemale,2)
-        try agePointsPopulationFemale{indexI} = extractAfter(agePointsPopulationFemale{indexI},strfind(agePointsPopulationFemale{indexI},'_'));
-        end
-    end
-    agePointsPopulationFemale = str2double(agePointsPopulationFemale);
-    [~, ageIndexFemale] = sort(agePointsPopulationFemale,'ascend');
-    
-    ageLikelihoodMale = popTable{:,startsWith(popTable.Properties.VariableNames,'male')};
-    ageLikelihoodMale(popTable.matrixID,:) = ageLikelihoodMale;
-    ageLikelihoodMale = ageLikelihoodMale(:,ageIndexMale); %just in case the tables aren't ordered properly
-    popTable.male = sum(ageLikelihoodMale,2);
-    ageLikelihoodMale = cumsum(ageLikelihoodMale,2);
-    ageLikelihoodMale = ageLikelihoodMale ./ (ageLikelihoodMale(:,end) * ones(1,size(ageLikelihoodMale,2)));
-    
-    ageLikelihoodFemale = popTable{popTable.matrixID,startsWith(popTable.Properties.VariableNames,'female')};
-    ageLikelihoodFemale(popTable.matrixID,:) = ageLikelihoodFemale;
-    ageLikelihoodFemale = ageLikelihoodFemale(:,ageIndexFemale); %just in case the tables aren't ordered properly
-    popTable.male = sum(ageLikelihoodFemale,2);
-    ageLikelihoodFemale = cumsum(ageLikelihoodFemale,2);
-    ageLikelihoodFemale = ageLikelihoodFemale ./ (ageLikelihoodFemale(:,end) * ones(1,size(ageLikelihoodFemale,2)));
-    
-    ageLikelihood = ageLikelihoodMale;
-    ageLikelihood(:,:,2) = ageLikelihoodFemale;
-    agePointsPopulation = agePointsPopulationMale;
-    
-    popTable.female = sum(popTable{:,startsWith(popTable.Properties.VariableNames,'female')},2);
-    popTable = popTable(:,{'population','male','female','matrixID'});
-    
-    locationLikelihood = zeros(height(locations),1);
-    locationLikelihood(popTable.matrixID) = popTable.population;
-    locationLikelihood = locationLikelihood / sum(locationLikelihood);
-    locationLikelihood = cumsum(locationLikelihood);
-    
-    genderLikelihood = popTable.male ./ popTable.population;
-    genderLikelihood(popTable.matrixID) = genderLikelihood;
+
+    %(Step 8, F18-F20) compute every count and profile in the table's own
+    %row order, then put each array into map order exactly once with
+    %matrixID. (Before: male totals in map order were written back into the
+    %table; female rows were indexed by matrixID before being reordered, so
+    %they were permuted twice; and the male total was overwritten by the
+    %female total, so every region's sex ratio came from its women.)
+    names = popTable.Properties.VariableNames;
+    maleCols = startsWith(names, 'male');
+    femaleCols = startsWith(names, 'female');
+    [agePointsPopulation, maleOrder] = sort(binUpperAges(names(maleCols)), 'ascend');
+    [~, femaleOrder] = sort(binUpperAges(names(femaleCols)), 'ascend');
+    maleCounts = popTable{:, maleCols};
+    maleCounts = maleCounts(:, maleOrder);
+    femaleCounts = popTable{:, femaleCols};
+    femaleCounts = femaleCounts(:, femaleOrder);
+    male = sum(maleCounts, 2);
+    female = sum(femaleCounts, 2);
+    population = male + female;
+    ids = popTable.matrixID;
+    n = height(locations);
+    nAges = numel(agePointsPopulation);
+
+    %cumulative age profiles per region and sex (regions with no one of that
+    %sex get an even profile; they draw no agents of it anyway)
+    maleProfile = cumsum(maleCounts, 2) ./ max(male, eps);
+    femaleProfile = cumsum(femaleCounts, 2) ./ max(female, eps);
+    maleProfile(male == 0, :) = repmat((1:nAges) / nAges, sum(male == 0), 1);
+    femaleProfile(female == 0, :) = repmat((1:nAges) / nAges, sum(female == 0), 1);
+
+    ageLikelihood = repmat((1:nAges) / nAges, [n 1 2]);
+    ageLikelihood(ids, :, 1) = maleProfile;
+    ageLikelihood(ids, :, 2) = femaleProfile;
+
+    locationLikelihood = zeros(n, 1);
+    locationLikelihood(ids) = population;
+    locationLikelihood = cumsum(locationLikelihood / sum(locationLikelihood));
+
+    genderLikelihood = 0.5 * ones(n, 1);     % regions not in the file draw no agents
+    genderLikelihood(ids) = male ./ max(population, eps);
 else
     locationLikelihood = ones(height(locations),1) / height(locations);
     locationLikelihood = cumsum(locationLikelihood);
@@ -121,7 +112,7 @@ if(~isempty(modelParameters.survivalFile))
     survivalRate = 1 - survivalRate;
 else
     agePointsSurvival = agePointsPopulation;
-    survivalRate = 1 - rand(height(locations),size(agePointsSurvival,2),2) / 200;  %this gives annual likelihood of death up to 2% for all ages, places, and genders
+    survivalRate = 1 - rand(height(locations),size(agePointsSurvival,2),2) / modelParameters.randDeath;  %this gives annual likelihood of death up to 2% for all ages, places, and genders
 end
 
 if(~isempty(modelParameters.fertilityFile))
@@ -136,7 +127,7 @@ if(~isempty(modelParameters.fertilityFile))
     fertilityRate = [zeros(height(locations),1) fertilityRate];
 else
     agePointsFertility = [0 10 15 49 100];
-    fertilityRate = rand(height(locations),size(agePointsFertility,2)) / 10;  %this gives annual likelihood of birth up to 10%
+    fertilityRate = rand(height(locations),size(agePointsFertility,2)) / modelParameters.randBirth;  %this gives annual likelihood of birth up to 10%
     fertilityRate(:,[1 2 4 5]) = 0; 
 end
 
@@ -154,4 +145,13 @@ if(~isempty(modelParameters.agePreferencesFile))
 else
     agePointsPref = [0 100];
     ageDiscountRateFactor = [1 1];  %no change in discount rate with age
+end
+
+function upper = binUpperAges(names)
+%binUpperAges  Age-bin column names of the form maleX_Y / femaleX_Y (or
+%   maleX): the upper age Y of each bin (X if there is no _Y)
+upper = zeros(1, numel(names));
+for k = 1:numel(names)
+    ages = regexp(names{k}, '\d+', 'match');
+    upper(k) = str2double(ages{end});
 end

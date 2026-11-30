@@ -66,7 +66,9 @@ mean_utility_by_layer = [10; ... %unskilled 1
 
 utilityLayerFunctions = [];
 for indexI = 1:(size(mean_utility_by_layer,1)) 
-    utilityLayerFunctions{indexI,1} = @(k,m,nExpected,n_actual, base) base * (m * nExpected) / (max(1, n_actual - m * nExpected) * k + m * nExpected);   %some income layer - base layer input times density-dependent extinction
+    %(Step 6, M10) uncrowded (n_actual <= m nExpected) pays base exactly; was
+    %max(1, ...), which paid base * mN / (k + mN); capacity 0 pays 0, not NaN
+    utilityLayerFunctions{indexI,1} = @(k,m,nExpected,n_actual, base) (m * nExpected > 0) * base * (m * nExpected) / max(eps, max(0, n_actual - m * nExpected) * k + m * nExpected);   %some income layer - base layer input times density-dependent extinction
 end
 
 %%%%%%%%%%%%%%%%%%%%%%%
@@ -91,11 +93,11 @@ localOnly = [0; ... %unskilled 1
 ];
 
 timeQs =[0.5 0.5 0.5 0.5; ... %unskilled 1
-    0.5 0.5 0.5 0.5; ... %unskilled 2
+    0.49 0.49 0.49 0.49; ... %unskilled 2
     0.5 0.5 0.5 0.5; ... %skilled (initially 0.75)
     0.0 0.5 0.5 0; ... %ag 1 
-    0.0 0.5 0.5 0; ... %ag 2 (initially 0.1)
-    0.75 0.75 0.75 0.75; ... %school
+    0.0 0.49 0.49 0; ... %ag 2 (initially 0.1)
+    0.49 0.49 0.49 0.49; ... %school
 ];
 
 incomeQs =[1 1 1 1; ... %unskilled 1
@@ -116,14 +118,26 @@ utilityDuration = [4 inf; %unskilled 1
 
 quarterShare = incomeQs ./ (sum(incomeQs,2));
 quarterShare(isnan(quarterShare)) = 0;
+quarterShare = (mean_utility_by_layer * ones(1,4)) .* quarterShare;
 
 utilityBaseLayers = ones(size(locations,1),size(utilityLayerFunctions,1),timeSteps);
+
+%(Step 2, toy worlds) optional income scale per location and livelihood,
+%numLocations x numLayers, e.g. higher wages in cities and higher farm
+%incomes in rural places. Default: the same everywhere.
+locationLayerScale = ones(size(utilityBaseLayers,1), size(utilityBaseLayers,2));
+if isfield(modelParameters, 'locationLayerScale') && ~isempty(modelParameters.locationLayerScale)
+    if ~isequal(size(modelParameters.locationLayerScale), size(locationLayerScale))
+        error('createUtilityLayers:scaleSize', 'locationLayerScale must be %d x %d (locations x livelihoods)', size(locationLayerScale, 1), size(locationLayerScale, 2));
+    end
+    locationLayerScale = modelParameters.locationLayerScale;
+end
 
 for indexI = 1:size(utilityBaseLayers,1)
     for indexJ = 1:size(utilityBaseLayers,2)
         temp_2 = zeros(size(utilityBaseLayers,3),1);
         for indexM = 1:modelParameters.cycleLength:size(utilityBaseLayers,3)
-            temp_2(indexM:indexM + modelParameters.cycleLength - 1) = utilityBaseLayers(indexI,indexJ,indexM) * quarterShare(indexJ,:);
+            temp_2(indexM:indexM + modelParameters.cycleLength - 1) = utilityBaseLayers(indexI,indexJ,indexM) * locationLayerScale(indexI,indexJ) * quarterShare(indexJ,:);
         end
         utilityBaseLayers(indexI,indexJ,:) = temp_2;
     end
@@ -134,6 +148,37 @@ end
 utilityBaseLayers(:,:,leadTime+1:leadTime+timeSteps) = utilityBaseLayers;
 for indexI = leadTime:-1:1
    utilityBaseLayers(:,:,indexI) = utilityBaseLayers(:,:,indexI+modelParameters.cycleLength); 
+end
+
+%%%%%%%
+%if this is a 'shock' experiment, add the shock (however it's defined)
+%(Step 13) which nation, which quarters and how hard are settings now:
+%shockNation (AdminUnit1 id, default 1), shockSteps (model time steps,
+%default 41:52) and shockFactor (earnings multiplied by this, default 0.1).
+%The defaults reproduce the original experiments exactly.
+shockNation = 1;
+if isfield(modelParameters, 'shockNation'), shockNation = modelParameters.shockNation; end
+shockSteps = 41:52;
+if isfield(modelParameters, 'shockSteps'), shockSteps = modelParameters.shockSteps; end
+shockSteps = shockSteps(shockSteps >= 1 & shockSteps <= size(utilityBaseLayers, 3));
+shockFactor = 0.1;
+if isfield(modelParameters, 'shockFactor'), shockFactor = modelParameters.shockFactor; end
+switch modelParameters.shockExperiment
+
+    case 0
+        %don't do anything
+
+    case 1
+        %agriculture failure (livelihoods 4:5, the farm layers) in one
+        %nation for the shock quarters
+        shockLocations = locations.AdminUnit1 == shockNation;
+        utilityBaseLayers(shockLocations,4:5,shockSteps) = utilityBaseLayers(shockLocations,4:5,shockSteps) * shockFactor;
+
+    case 2
+        %income failure in all sectors in one nation for the shock quarters
+        shockLocations = locations.AdminUnit1 == shockNation;
+        utilityBaseLayers(shockLocations,:,shockSteps) = utilityBaseLayers(shockLocations,:,shockSteps) * shockFactor;
+
 end
 
 %%%%%%%%%%%%%%%%%%%%%%%
@@ -155,16 +200,30 @@ end
 %marginal increase moving from one quartile to the next.  for assets, these
 %values are place-specific.  for qualifications, average the costs over the
 %appropriate domain
-utilityAccessCosts = [ ...
-    1 modelParameters.smallFarmCost; %cost of buying small farm %original 1000
-    2 modelParameters.largeFarmCost; %cost of growing to a large farm %original 4000
-    6 modelParameters.educationCost; %cost of going to school %original 5000
-    ];
+
+%in this particular example, farming and school cost money to buy into, AND
+%are place specific.  Thus, there is a unique access code for each of
+%these, for each place
+
+utilityAccessCosts = [];
+
+for indexK = 1:size(locations,1)
+
+    utilityAccessCosts = [utilityAccessCosts; ...
+        (indexK - 1)*3 + 1 modelParameters.smallFarmCost; %cost of buying small farm %original 1000
+        (indexK - 1)*3 + 2 modelParameters.largeFarmCost; %cost of growing to a large farm %original 4000
+        (indexK - 1)*3 + 3 modelParameters.educationCost; %cost of going to school %original 5000
+        ];
+end
 
 utilityAccessCodesMat = zeros(size(utilityAccessCosts,1), size(mean_utility_by_layer,1), size(locations,1));
-utilityAccessCodesMat(1,4,:) = 1;
-utilityAccessCodesMat(2,5,:) = 1;
-utilityAccessCodesMat(3,6,:) = 1;
+
+for indexK = 1:size(locations,1)
+    utilityAccessCodesMat((indexK - 1) * 3 + 1,4,indexK) = 1;
+    utilityAccessCodesMat((indexK - 1) * 3 + 2,5,indexK) = 1;
+    utilityAccessCodesMat((indexK - 1) * 3 + 3,6,indexK) = 1;
+
+end
 
 %%%%%%%%%%%%%%%%%
 %nExpected
@@ -187,16 +246,20 @@ nExpected =  zeros(size(locations,1),size(mean_utility_by_layer,1));
 
 %let initial occupation be about 40% in unskilled 1, 15% in unskilled 2,
 %and 5% in skilled; 40% in ag 1, 20% in ag 2, and 10% in school.
-nExpected(:,1) = floor(numAgentsModel * 0.4); 
-nExpected(:,2) = floor(numAgentsModel * 0.15); 
-nExpected(:,3) = floor(numAgentsModel * 0.05);
-nExpected(:,4) = floor(numAgentsModel * 0.4);
-nExpected(:,5) = floor(numAgentsModel * 0.2);
-nExpected(:,6) = floor(numAgentsModel * 0.1);
+%(Step 6) the shares can be set with modelParameters.capacityShare: one
+%row of 6 shares, or one row per location
+capacityShare = [0.4 0.15 0.05 0.4 0.2 0.1];
+if isfield(modelParameters, 'capacityShare') && ~isempty(modelParameters.capacityShare)
+    capacityShare = modelParameters.capacityShare;
+end
+if size(capacityShare, 1) == 1
+    capacityShare = repmat(capacityShare, size(locations,1), 1);
+end
+nExpected = floor(numAgentsModel(:) .* capacityShare);
 
 hardSlotCountYN = false(size(nExpected));
-hardSlotCountYN(:,3) = false;  %skilled labor opportunities represent fixed job opportunities
-hardSlotCountYN(:,6) = false;  %schools have fixed numbers of seats available
+hardSlotCountYN(:,3) = true;  %skilled labor opportunities represent fixed job opportunities
+hardSlotCountYN(:,6) = true;  %schools have fixed numbers of seats available
 
 %utility layers may be income, use value, etc.  identify what form of
 %utility it is, so that they get added and weighted appropriately in
@@ -243,10 +306,12 @@ utilityPrereqs = zeros(size(utilityTimeConstraints,1));
 %    utilityPrereqs(indexI-2, indexI-3) = 1; 
 % end
 
-%in the form utilityPrereqs('this layer' , 'requires this layer') = 1;
-utilityPrereqs(2, 1) = 1; %unskilled 2 requires unskilled 1
-utilityPrereqs(5, 4) = 1; %ag 2 requires ag 1
-utilityPrereqs(3, 6) = 1; %skilled labor requires school
+%in the form utilityPrereqs('this layer' , 'requires this layer') = type,
+%where type 1 = STACK (held alongside: growing the same enterprise) and
+%type 2 = COMPLETE (completed first, then may be dropped). See prereqLinks.
+utilityPrereqs(2, 1) = 2; %unskilled 2 requires completing unskilled 1 (a different job)
+utilityPrereqs(5, 4) = 1; %ag 2 stacks on ag 1 (more land, more assets)
+utilityPrereqs(3, 6) = 2; %skilled labor requires completing school
 
 
 
@@ -257,3 +322,44 @@ utilityPrereqs = sparse(utilityPrereqs);
 
 %%% OTHER EXAMPLE CODE BELOW HERE
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+
+%%CODE HERE UPDATES utilityBaseLayers TO SPECIFIC BENCHMARK EXPERIMENTS
+
+switch modelParameters.runID
+
+    case 'D_Dev'
+
+        utilityBaseLayers(locations.AdminUnit1 == 1,:,:) = utilityBaseLayers(locations.AdminUnit1 == 1,:,:) * 1.5;
+        utilityBaseLayers(locations.AdminUnit1 == 2,:,:) = utilityBaseLayers(locations.AdminUnit1 == 2,:,:) * 0.5;
+
+    case 'HUB1'
+        
+        hub_location = randperm(size(utilityBaseLayers,1),1);
+        utilityBaseLayers(hub_location,:,:) = utilityBaseLayers(hub_location,:,:) * 2.5;
+
+    case 'HUB4'
+        
+        hub_location = randperm(size(utilityBaseLayers,1),4);
+        utilityBaseLayers(hub_location,:,:) = utilityBaseLayers(hub_location,:,:) * 2.5;
+
+    case 'HUB4_CA'
+        
+        hub_location = randperm(size(utilityBaseLayers,1),4);
+        utilityBaseLayers(hub_location,:,:) = utilityBaseLayers(hub_location,:,:) * 2.5;
+    
+    case 'VRC'
+        
+        hub_location = randperm(size(utilityBaseLayers,1),4);
+        utilityBaseLayers(hub_location,:,:) = utilityBaseLayers(hub_location,:,:) * 2.5;
+
+    case 'VRC_CA'
+        
+        hub_location = randperm(size(utilityBaseLayers,1),4);
+        utilityBaseLayers(hub_location,:,:) = utilityBaseLayers(hub_location,:,:) * 2.5;
+
+    case 'VE'
+        
+        hub_location = randperm(size(utilityBaseLayers,1),4);
+        utilityBaseLayers(hub_location,:,:) = utilityBaseLayers(hub_location,:,:) * 2.5;
+end

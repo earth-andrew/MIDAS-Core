@@ -3,7 +3,6 @@ function runMIDASExperiment()
 clear functions
 clear classes
 
-addpath('./Override_Core_MIDAS_Code');
 addpath('./Application_Specific_MIDAS_Code');
 addpath('./Core_MIDAS_Code');
 
@@ -140,5 +139,5 @@ end
 end
 
 function saveToFile(input, output, filename);
-    save(filename,'input', 'output');
+    save(filename,'input', 'output', '-v7.3');
 end

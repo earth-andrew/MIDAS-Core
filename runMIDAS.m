@@ -37,5 +37,5 @@ saveToFile(input, output, currentFile);
 end
 
 function saveToFile(input, output, filename);
-    save(filename,'input', 'output');
+    save(filename,'input', 'output', '-v7.3');
 end
