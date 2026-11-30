@@ -72,7 +72,7 @@ Each quarter, in this order (`midasMainLoop.m`):
 
 ### II.i Theoretical and empirical background
 
-**II.i.a Concepts.** Livelihoods are portfolios of activities chosen to manage income, risk and time (the sustainable-livelihoods and new-economics-of-labour-migration views of migration as a household or individual strategy). Migration is one way to reach a better portfolio, constrained by costs, information and access. Three further strands are built in and can be switched on or off to attribute outcomes to them: prospect theory for valuing gains and losses (Kahneman & Tversky 1979; Tversky & Kahneman 1992); capabilities and aspirations, through plans that build toward livelihoods not yet open to the agent; and place attachment, as a value of being in places one has lived.
+**II.i.a Concepts.** Livelihoods are portfolios of activities chosen to manage income, risk and time (the sustainable-livelihoods and new-economics-of-labour-migration views of migration as a household or individual strategy). Migration is one way to reach a better portfolio, constrained by costs, information and access. Three further strands are built in and can be switched on or off to attribute outcomes to them: prospect theory for valuing gains and losses (Kahneman & Tversky 1979; Tversky & Kahneman 1992); capabilities and aspirations, through plans that build toward livelihoods not yet open to the agent, first used in MIDAS to model migration and education decisions in Senegal (Choquette-Levy et al. 2026); and place attachment, as a value of being in places one has lived.
 
 **II.i.b Assumptions behind decisions.** Agents are goal-seeking but boundedly rational: they compare a small sample of plans at a small sample of places they know, using forecasts built from their own memory, and pick the best. They do not optimise over all options.
 
@@ -291,6 +291,7 @@ Defaults from `readParameters.m`; Toy A values where `tests/toyConfig.m` overrid
 ## References
 
 - Bell, A. R., Wrathall, D. J., Mueller, V., Chen, J., Oppenheimer, M., et al. (2021). Migration towards Bangladesh coastlines projected to increase with sea-level rise through 2100. *Environmental Research Letters* 16(2): 024045. https://doi.org/10.1088/1748-9326/abdc5b
+- Choquette-Levy, N., Cottier, F., Diouf, N. C., Boukary, A. G., Petit, V., Piguet, E., Sall, S., Visée, C., de Sherbinin, A. & Bell, A. R. (2026). Aspirations in a warming world: modeling migration and education decisions under climate risk in Senegal. *Global Environmental Change* 100: 103215. https://doi.org/10.1016/j.gloenvcha.2026.103215
 - Grimm, V., Railsback, S. F., Vincenot, C. E., et al. (2020). The ODD protocol for describing agent-based and other simulation models: a second update to improve clarity, replication, and structural realism. *Journal of Artificial Societies and Social Simulation* 23(2): 7.
 - Kahneman, D. & Tversky, A. (1979). Prospect theory: an analysis of decision under risk. *Econometrica* 47(2): 263–291.
 - Müller, B., Bohn, F., Dreßler, G., et al. (2013). Describing human decisions in agent-based models – ODD+D, an extension of the ODD protocol. *Environmental Modelling & Software* 48: 37–48.
