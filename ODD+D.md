@@ -49,7 +49,7 @@ This protocol describes the MIDAS core model as it stands on `main` of this repo
 
 **I.ii.d Space.** Space is a set of discrete places with an administrative hierarchy and pairwise distances. Distance and the number of administrative borders crossed set moving costs and remittance costs; distance also weights who meets whom. Within a place there is no further spatial structure.
 
-**I.ii.e Resolution and extent.** One time step is one quarter; a year (`cycleLength`) is four quarters, and agents know where they are in the year. Runs start with a spin-up (`spinupTime`, 10 quarters) in which agents learn but do not decide, followed by `numCycles` years (Toy A: 10). The spatial extent is the application's map (Toy A: 8 places, random geometry).
+**I.ii.e Resolution and extent.** The time step is set by the application: a day or week (as for wages), a season (as for harvests) or any other unit. Agents know where they are in a cycle of `cycleLength` steps (a year), and incomes are paid every `incomeInterval` steps. Interacting, meeting new people, learning at random and deciding are not tied to every step: each agent does each of them with its own probability per step (`pInteract`, `pMeetNew`, `pRandomLearn`, `pChoose`), so some agents talk or reconsider often and others seldom. This lets one model hold weekly commuting, seasonal migration and long-term moves. The toy worlds, and this document's examples, use quarters (four a year) with income paid every quarter. Runs start with a spin-up (`spinupTime`, 10 steps) in which agents learn but do not decide, followed by `numCycles` cycles (Toy A: 10 years). The spatial resolution and extent are those of the application's map (Toy A: 8 places, random geometry).
 
 ### I.iii Process overview and scheduling
 
@@ -68,17 +68,37 @@ Each quarter, in this order (`midasMainLoop.m`):
 3. Income: occupancy is counted, seasonal effort accrues and seasonal payouts are scaled by effort earned (D11), each livelihood's income at each place is set from base income and crowding, and every agent is paid, gains a quarter of experience, meets its consumption need (when set), shares part of the rest with its network, and updates its wealth.
 4. Whether each capped livelihood has open places is recorded for the next quarter; outputs are logged.
 
+![Process overview: each step, every agent acts in turn, then everyone is paid](figures/odd-process-overview.png)
+
+*Figure 1. Process overview, one time step. Deciding is the only step that can move an agent; income is paid to everyone after all agents have acted.*
+
 ## II. Design concepts
 
 ### II.i Theoretical and empirical background
 
 **II.i.a Concepts.** Livelihoods are portfolios of activities chosen to manage income, risk and time (the sustainable-livelihoods and new-economics-of-labour-migration views of migration as a household or individual strategy). Migration is one way to reach a better portfolio, constrained by costs, information and access. MIDAS (Migration, Intensification, and Diversification as Adaptive Strategies) was introduced by Bell et al. (2019), drawing on the push–pull–mooring theory of migration: the incomes and opportunities of places push and pull, while costs, ties and investments already made hold people where they are. Three further strands are built in and can be switched on or off to attribute outcomes to them: prospect theory for valuing gains and losses (Kahneman & Tversky 1979; Tversky & Kahneman 1992); capabilities and aspirations, through plans that build toward livelihoods not yet open to the agent, first used in MIDAS to model migration and education decisions in Senegal (Choquette-Levy et al. 2026); and place attachment, as a value of being in places one has lived.
 
-**II.i.b Assumptions behind decisions.** Agents are goal-seeking but boundedly rational: they compare a small sample of plans at a small sample of places they know, using forecasts built from their own memory, and pick the best. They do not optimise over all options.
+**II.i.b Assumptions behind decisions.** Each rests on a body of decision research:
 
-**II.i.c Why this decision model.** Choosing the best portfolio under time limits and a non-linear value function is a knapsack problem; solving it exactly at every decision is impractical in a model that makes millions of decisions. Sampling remembered and new options keeps decisions affordable and gives agents a realistic, path-dependent view of their options. Prospect theory makes losses (income below need, costs paid) weigh more than equal gains and makes agents sensitive to lumpy income such as a once-a-year harvest.
+- **Pushes, pulls and moorings.** Livelihood decisions, of which migration is one, respond to declining opportunity where the agent is (pushes), better opportunity elsewhere (pulls), and investments and ties that cannot easily move with the agent (moorings) (Moon 1995; Stimson & McCrea 2004). In MIDAS the moorings are access costs already paid, seasonal effort put in, network ties and, when on, place attachment.
+- **Bounded rationality.** Agents compare only a few competing options at a time, drawn from what they remember and what they happen to learn (Rubinstein 1998; Kahneman 2003).
+- **Diversification as risk management.** Faced with two income streams of the same total, a risk-averse agent prefers the steadier one, so spreading time over activities whose incomes do not move together can reduce risk (Feder 1980; Bert et al. 2011; Hong 2015; Dave et al. 2010). In the 2018 model this came from constant relative risk aversion; it now comes from valuing each quarter's net amount with a concave gain curve, so a plan whose income is spread across the year is worth more than one paying the same total in a single quarter.
+- **Losses loom larger than gains.** A shortfall below need or a cost paid weighs about 2.4 times an equal gain, and both gains and losses show diminishing sensitivity, as in prospect theory (Kahneman & Tversky 1979; Tversky & Kahneman 1992; Kahneman 2003; Schlüter et al. 2017).
+- **Aspirations and capabilities.** What people aim for, and whether they can reach it, shapes choices now: agents may build toward a livelihood they cannot yet enter, through schooling and saving, if its value justifies the cost and the wait (Choquette-Levy et al. 2026).
+- **Attachment to place.** Time lived in a place builds a value of being there that is not income, and it fades slowly after leaving.
 
-**II.i.d–e Data.** The core takes no data of its own. Applications supply incomes, costs, capacities, demography and maps; the Bangladesh application was empirically calibrated with the earlier version of the model (Bell et al. 2021). The default curvature follows Tversky & Kahneman (1992), about 0.88 on gains and on losses; loss aversion defaults to 2.418 (`prospectLossMean`).
+**II.i.c Why this decision model.** It was chosen so that:
+
+1. Migration emerges as one adaptive strategy alongside diversification and intensification, rather than being coded in as a separate or stage-wise decision.
+2. Seasonal diversification, seasonal and circular migration, commuting and permanent moves can all arise in the same model, from the same rule.
+3. Factors besides income, such as assets, family ties, place attachment and the pursuit of education, can shape decisions where data on their relative value exist.
+4. Agents can plan: build toward livelihoods they cannot enter yet, through training and saving, so that investments such as schooling have consequences that play out over years.
+
+Finding the best portfolio under time limits and a non-linear value function is a knapsack problem; solving it exactly at every decision is impractical in a model that makes millions of decisions. Sampling remembered and new options keeps decisions affordable and gives agents a realistic, path-dependent view of what is open to them.
+
+**II.i.d Data.** The core takes no data of its own; this document describes the framework, and each application documents its own data. In general, livelihood incomes should come from primary data or secondary sources such as censuses and living-standards surveys. The relative value of livelihoods that yield use value or other non-income benefits, and of place attachment, should come from experiments such as discrete choice experiments. The Bangladesh application was empirically calibrated with the earlier version of the model (Bell et al. 2021). The default curvature follows Tversky & Kahneman (1992), about 0.88 on gains and on losses; loss aversion defaults to 2.418 (`prospectLossMean`).
+
+**II.i.e Aggregation.** The scale at which secondary data are available, most often income from censuses or representative surveys at state, district or county level, usually sets the spatial resolution of an application.
 
 ### II.ii Individual decision-making
 
@@ -93,6 +113,10 @@ Each quarter, in this order (`midasMainLoop.m`):
 3. **Feasibility.** A stage keeps only livelihoods that exist at the place, whose completed prerequisites the agent holds and whose stacked prerequisites are in the plan. A plan whose costs would push wealth below the credit limit is excluded, except the current plan at home, so staying is always possible (D4).
 4. **Value.** Each plan's net amount per quarter is built from the agent's forecast at that place, each livelihood weighted by the agent's belief that it would get in and by its utility weight; access costs, moving costs and consumption need are subtracted in the quarters they fall; seasonal income counts only in proportion to the effort the plan can put in before the payout (D11). An aspiration is valued at every place where the agent knows its livelihoods, from their seasonal mean incomes, and the plan takes the value at the best such place (`aspirationOptimism` 1) or the average (0).
 5. **Choice.** The agent keeps the best plan at each place and moves to the place whose best plan is worth most, breaking ties at random among finite values; if no place has a finite value it stays (F1). It pays moving and access costs, and enters each newly chosen capped livelihood only if a place is open there now; otherwise it goes without it. It is flagged as trapped if an option it could not afford was worth more than the one it took.
+
+![Livelihood decision: an agent compares a few plans at a few places and takes the best it can afford](figures/odd-livelihood-decision.png)
+
+*Figure 2. The livelihood decision (`choosePortfolio`). The same rule produces staying, diversifying, training toward an aspiration and moving: which one wins depends on what the agent remembers, can afford and can enter.*
 
 **II.ii.d Adaptation.** Every decision starts again from current memory, wealth, certifications and beliefs, so behaviour changes as incomes, information and the agent's own position change. Plans are revisited at every decision; nothing makes an aspiration sticky beyond its value.
 
@@ -206,11 +230,35 @@ V = \sum_{t=1}^{T} \frac{v(x_t)}{(1 + r\,f(\text{age}))^{t-1}}, \qquad v(x) = \b
 
 with α = 1 − `rValue` (0.12 ± 0.1, so α ≈ 0.88), β = `lossCurvature` (0.88), λ = `prospectLoss` (2.418), *r* = `discountRate` and *f* an age scaling. The reference point is zero net amount: covering needs and costs.
 
+*Utility forms.* Livelihoods may yield income or other kinds of utility (use value, an asset's services). Each livelihood has a form, and each agent a weight on each form (`bList`, 0.5 ± 0.2), so the same livelihood can be worth more to one agent than another. In the toy worlds every livelihood is income.
+
+*Belief of getting in.* For livelihood *l* at place *i*, an agent believes it would get in with weight
+
+```math
+p_{i,l} = p_A\,o_{i,l}\,(1 - \phi)^{\,t - t_{i,l}} + p_B\,u, \qquad u \sim U(0,1)
+```
+
+where *o* is 1 if the latest news the agent has (its own, or passed on by a partner) said a place was open, *t* − *t<sub>i,l</sub>* is the age of that news, φ = `expectationDecay` (0.1), *p<sub>A</sub>* = `informedExpectedProbJoinLayer` (1), *p<sub>B</sub>* = `uninformedMaxExpectedProbJoinLayer` (0.4), and *u* is redrawn each step. Fresh news of an opening gives a weight near 1 to 1.4; no news gives a weight between 0 and 0.4. Livelihoods with no hard cap count as open whenever the agent has news of them.
+
 **6. Choice, moving and entry** (`choosePortfolio`, `exceedsCredit`, `candidateAccessCodes`). Described in II.ii.c. Moving costs depend on the number of administrative borders crossed (`movingAdminCosts`; Toy A: 5 to another place in the same region, 10 to another region in the same nation, 20 to another nation) plus an optional distance cost. Each access code is paid once.
 
 **7. Credit and consumption** (D6, D10; `exceedsCredit`, `subsistenceNeed`, `settleIncome`). A plan with new costs is out of reach if paying them would take wealth below −`creditMultiplier` (0.3) × the access costs the agent has already paid; plans with no new costs are never blocked. Each quarter an agent's wealth changes by income − need − what it shares out; need is `subsistenceCost` per quarter (0 by default; an application can make it depend on place, age or time).
 
-**8. Networks, sharing and learning** (`interact`, `chooseNewLink`, main loop). Agents share `incomeShareFraction` (0.303) of income above need, split across ties by strength; a transfer goes ahead only if its cost (fee plus rate, by administrative distance) is below `shareCostThreshold` (0.3) of the amount. Ties decay by 0.002 a quarter and grow by 0.01 per interaction and 0.001 per transfer. Interaction (probability `interactMean`, 0.8, from age `ageLearn`) and random learning (probability 1, `randomLearnCountMean` 5 draws a quarter) add to memory as in II.iv.
+**8. Networks, sharing and learning** (`interact`, `chooseNewLink`, main loop).
+
+*New ties.* When agent *i* meets someone new (probability `meetNewMean`, 0.1, per step), every living agent *j* not already tied to *i* gets a score
+
+```math
+S_{ij} = w_N\,\tilde{C}_{ij} + w_D\,\bigl(1 - \tilde{d}_{ij}^{\,\gamma}\bigr) + w_L\,\tilde{L}_{ij}
+```
+
+where *C* is the summed strength of the ties they share, *d* the distance between their places, *L* the number of livelihoods they share if they live in the same place, each scaled to [0, 1] by its maximum; the weights are *w<sub>N</sub>* = `weightNetworkLink` (5), *w<sub>D</sub>* = `weightLocation` (3), *w<sub>L</sub>* = `weightSameLayer` (3), and γ = `distancePolynomial`. The new partner is drawn with probability proportional to *S*, and the tie starts with a random strength in [0, 1].
+
+*Interaction.* With probability `interactMean` (0.8) per step, from age `ageLearn`, an agent picks a living partner at random. Each passes on each piece of income knowledge the other lacks with probability `knowledgeShareFrac` (0.3), and likewise its newer news of openings; the tie strengthens by `interactBump` (0.01).
+
+*Sharing.* Each step an agent shares `incomeShareFraction` (0.303) of income above need, split across ties by strength. A transfer goes ahead only if its cost (fee plus rate, by administrative distance) is below `shareCostThreshold` (0.3) of the amount; each transfer strengthens the tie by `shareBump` (0.001). All ties decay by `decayPerStep` (0.002) a step.
+
+*Random learning.* With probability `randomLearnMean` (1) per step, an agent learns `randomLearnCountMean` (5) runs of 1 to `randomLearnMaxLength` (6) past steps of one livelihood at one place, and the open or full status of 5 livelihood–place pairs.
 
 **9. Place attachment** (Step 10; `updateAttachment`, `homeValue`; on with `placeAttachmentFlag` = 1). Each agent holds a stock *A<sub>i</sub>* in [0, 1] for each place, updated each quarter by
 
@@ -292,8 +340,17 @@ Defaults from `readParameters.m`; Toy A values where `tests/toyConfig.m` overrid
 
 - Bell, A. R., Calvo-Hernandez, C. & Oppenheimer, M. (2019). Migration, intensification, and diversification as adaptive strategies. *Socio-Environmental Systems Modelling* 1: 16102. https://doi.org/10.18174/sesmo.2019a16102
 - Bell, A. R., Wrathall, D. J., Mueller, V., Chen, J., Oppenheimer, M., et al. (2021). Migration towards Bangladesh coastlines projected to increase with sea-level rise through 2100. *Environmental Research Letters* 16(2): 024045. https://doi.org/10.1088/1748-9326/abdc5b
+- Bert, F. E., Podestá, G. P., Rovere, S. L., et al. (2011). An agent based model to simulate structural and land use changes in agricultural systems of the Argentine pampas. *Ecological Modelling* 222(19): 3486–3499.
 - Choquette-Levy, N., Cottier, F., Diouf, N. C., Boukary, A. G., Petit, V., Piguet, E., Sall, S., Visée, C., de Sherbinin, A. & Bell, A. R. (2026). Aspirations in a warming world: modeling migration and education decisions under climate risk in Senegal. *Global Environmental Change* 100: 103215. https://doi.org/10.1016/j.gloenvcha.2026.103215
+- Dave, C., Eckel, C., Johnson, C. & Rojas, C. (2010). Eliciting risk preferences: when is simple better? *Journal of Risk and Uncertainty* 41(3): 219–243.
+- Feder, G. (1980). Farm size, risk aversion and the adoption of new technology under uncertainty. *Oxford Economic Papers* 32(2): 263–283.
 - Grimm, V., Railsback, S. F., Vincenot, C. E., et al. (2020). The ODD protocol for describing agent-based and other simulation models: a second update to improve clarity, replication, and structural realism. *Journal of Artificial Societies and Social Simulation* 23(2): 7.
+- Hong, G. (2015). Examining the role of amenities in migration decisions: a structural estimation approach. *Papers in Regional Science* 95(4).
+- Kahneman, D. (2003). Maps of bounded rationality: psychology for behavioral economics. *American Economic Review* 93(5): 1449–1475.
 - Kahneman, D. & Tversky, A. (1979). Prospect theory: an analysis of decision under risk. *Econometrica* 47(2): 263–291.
+- Moon, B. (1995). Paradigms in migration research: exploring "moorings" as a schema. *Progress in Human Geography* 19(4): 504–524.
 - Müller, B., Bohn, F., Dreßler, G., et al. (2013). Describing human decisions in agent-based models – ODD+D, an extension of the ODD protocol. *Environmental Modelling & Software* 48: 37–48.
+- Rubinstein, A. (1998). *Modeling Bounded Rationality*. MIT Press, Cambridge, MA.
+- Schlüter, M., Baeza, A., Dressler, G., et al. (2017). A framework for mapping and comparing behavioural theories in models of social-ecological systems. *Ecological Economics* 131: 21–35.
+- Stimson, R. J. & McCrea, R. (2004). A push–pull framework for modelling the relocation of retirees to a retirement village: the Australian experience. *Environment and Planning A* 36(8): 1451–1470.
 - Tversky, A. & Kahneman, D. (1992). Advances in prospect theory: cumulative representation of uncertainty. *Journal of Risk and Uncertainty* 5(4): 297–323.
