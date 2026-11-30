@@ -530,6 +530,9 @@ end
 agentList = agentList(1:agentParameters.currentID-1);
 agentSummary = table([agentList(:).id]','VariableNames',{'id'});
 agentSummary.wealth = [agentList(:).wealth]';
+agentSummary.age = [agentList(:).age]';          %age at the end of the run, or at death
+agentSummary.gender = [agentList(:).gender]';    %1 male, 2 female
+agentSummary.DOB = [agentList(:).DOB]';          %time step of birth (0 = a starting agent)
 agentSummary.location = [agentList(:).location]';
 agentSummary.pInteract = [agentList(:).pInteract]';
 agentSummary.pChoose = [agentList(:).pChoose]';

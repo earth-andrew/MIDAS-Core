@@ -95,7 +95,7 @@ for indexI = 1:modelParameters.numAgents
     locationID = temp(1);
     
     %generate gender, based on location
-    gender = 2 - (genderLikelihood(locationID) < rand());  %note the 'less than' test; codes 1 for male, 2 for female
+    gender = 2 - (rand() < genderLikelihood(locationID));  %1 male, 2 female; genderLikelihood is the share of men. (Demography, 30 Nov 2026: the test was the wrong way round, giving 1 - share men)
     
     %generate age, based on location and gender.  Extra 0 ensures bounding
     %below

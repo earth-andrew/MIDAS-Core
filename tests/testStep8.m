@@ -30,7 +30,7 @@ end
 
 function testAgeProfilesByRegionAndSex(tc)
 a = tc.TestData.ageLik;
-verifyEqual(tc, tc.TestData.agePoints, [4 24 64]);
+verifyEqual(tc, tc.TestData.agePoints, [5 25 65]);   % bin X_Y holds ages up to Y + 1
 verifyEqual(tc, a(1, :, 1), [1 2 3] / 3, 'AbsTol', 1e-12);
 verifyEqual(tc, a(2, :, 1), [0 1 1], 'AbsTol', 1e-12);
 verifyEqual(tc, a(2, :, 2), [0 1 1], 'AbsTol', 1e-12);
