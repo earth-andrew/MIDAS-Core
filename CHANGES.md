@@ -83,6 +83,15 @@ application sets them in `createUtilityLayers`.
 
 Tests: `tests/testTimeVarying.m`.
 
+## No toolboxes needed (30 November 2026)
+
+Building a world no longer needs the Image Processing or Statistics and
+Machine Learning toolboxes (MATLAB installations on clusters often lack
+them): region borders, used only to draw the map, come from `mapBorders`;
+distances between places are computed directly; random picks use `randi`,
+as `datasample` did, so runs are unchanged. Shape-file maps still need the
+Mapping Toolbox (`shaperead`).
+
 ## Faults fixed
 
 | | What was wrong | What the code does now |
@@ -219,7 +228,7 @@ earlier value restores the earlier behaviour for that item (not the faults).
 ## Known limits
 
 Not changed, and left for later: plans that move between places (D12),
-households, wealth-driven migration, costs of switching livelihoods, and
-capacity fixed at the starting population. Building a world from an
-application's data (`buildWorld` with shape files and census tables) has not
-been re-tested since these changes.
+households, wealth-driven migration and costs of switching livelihoods.
+Building a world from an application's data is tested with a synthetic
+Senegal population (`tests/testDemography.m`); applications should still
+check their own data with the rule checks on.
