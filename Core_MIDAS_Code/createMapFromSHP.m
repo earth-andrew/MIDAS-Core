@@ -167,11 +167,8 @@ catch
     for indexI = 1:numLevels
         tempMap = map(:,:,indexI);
         
-        %use image processing tools to identify the edges between bordering
-        %units in this layer
-        tempBorder = edge(tempMap,'sobel',0.1);
-        tempBorder = bwmorph(tempBorder,'diag');
-        borders(:,:,indexI) = tempBorder;
+        %the boundaries between units in this layer (for drawing the map)
+        borders(:,:,indexI) = mapBorders(tempMap);
     end
     
     cityCenterLocations = [adminUnits(:,end) indexLocations'];

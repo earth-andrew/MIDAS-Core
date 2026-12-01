@@ -116,7 +116,7 @@ if isempty(portfolio)
             samplePortfolio(aspirations) = false;
 
             if length(indAspiration) > 1
-                indAspiration = datasample(indAspiration,1);
+                indAspiration = indAspiration(randi(numel(indAspiration)));
             end
 
             aspiration(1,indAspiration) = true;
@@ -127,7 +127,7 @@ if isempty(portfolio)
             
             %Check if any prereqs and pick one at random to add
             if any(selectable(portfolioPrereqs))
-                indPrereq = datasample(portfolioPrereqs,1);
+                indPrereq = portfolioPrereqs(randi(numel(portfolioPrereqs)));
                 samplePortfolio(indPrereq) = true;
                 duration = min(max(utilityDuration(indPrereq,1) - agentExperience(indPrereq,1),0),min(utilityDuration(samplePortfolio,2) - agentTraining(samplePortfolio))); %Minimum time durations for pre-reqs, accounting for any experience already accumulated. Note that some layers can be prereqs even if sufficient training is amassed (due to costs), hence max of training needed and 0     
             end
@@ -140,7 +140,7 @@ if isempty(portfolio)
                 tempLayers(ismember(tempLayers,portfolioPrereqs)) = [];
                 
                 if length(tempLayers) > 1
-                    samplePortfolio(datasample(tempLayers,1)) = false;
+                    samplePortfolio(tempLayers(randi(numel(tempLayers)))) = false;
                 else
                     samplePortfolio(tempLayers) = false;
                 end
