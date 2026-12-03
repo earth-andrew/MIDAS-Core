@@ -101,8 +101,8 @@ on last quarter's openings, many chase the same places in the same quarter,
 and live occupancy is checked only on arrival (D7). Most such moves were
 later reversed.
 
-- **`confirmCappedEntry`** (default 0, the behaviour so far). With 1, an agent
-  applies before acting: its affordable plans everywhere are tried best first,
+- **`confirmCappedEntry`** (default 1 from 3 December 2026; 0 restores the
+  check on arrival). An agent applies before acting: its affordable plans everywhere are tried best first,
   and the first whose newly entered capped livelihoods all have a free place
   now is taken (`confirmedChoice`); a plan needing a full place is passed over
   before any move or payment. In 100 paired replicates of a 16-place,
@@ -252,7 +252,7 @@ earlier value restores the earlier behaviour for that item (not the faults).
 | `shockNation` / `shockSteps` / `shockFactor` | 1 / 41:52 / 0.1 | — |
 | `debugChecks` | 0 (1 counts rule breaches, 2 stops) | — |
 | `logAgentPaths` | 0 | — |
-| `confirmCappedEntry` | 0 | 0: capped places checked on arrival (D7) |
+| `confirmCappedEntry` | 1 | 0: capped places checked on arrival (D7) |
 | `logDecisions` / `logMoves` / `snapshotSteps` | 0 / 0 / [] | — (measurement only) |
 | `farmPayoutQuarters` | 1 | — |
 
