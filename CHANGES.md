@@ -92,6 +92,37 @@ distances between places are computed directly; random picks use `randi`,
 as `datasample` did, so runs are unchanged. Shape-file maps still need the
 Mapping Toolbox (`shaperead`).
 
+## Applying before moving; decision and move logs (3 December 2026)
+
+Experiments with many more movers than the toys found most moves were short
+hops between neighbouring places to chase school or Skilled places, and that
+about 70% of them arrived to find the place already taken: agents rank plans
+on last quarter's openings, many chase the same places in the same quarter,
+and live occupancy is checked only on arrival (D7). Most such moves were
+later reversed.
+
+- **`confirmCappedEntry`** (default 0, the behaviour so far). With 1, an agent
+  applies before acting: its affordable plans everywhere are tried best first,
+  and the first whose newly entered capped livelihoods all have a free place
+  now is taken (`confirmedChoice`); a plan needing a full place is passed over
+  before any move or payment. In 100 paired replicates of a 16-place,
+  600-agent world it cut annual migration from 37% to 12% of agents, removed
+  refused arrivals, cut moves between rural places by about 90%, and raised
+  wealth.
+- **Measurement only** (each tested to leave runs unchanged):
+  `logDecisions` classifies every decision (`logDecision`: voluntary
+  mobility, involuntary immobility, staying by choice, change in place,
+  nothing better; upskilling flags) and `summarizeRun` reports counts by
+  place, year, memory, home value, wealth and age, and per-agent histories
+  (which strategies each agent used, transitions between them);
+  `logMoves` records each move's expected and realised income and whether
+  entry was refused on arrival; `snapshotSteps` records every living agent's
+  state at chosen steps (`agentSnapshot`).
+- **`farmPayoutQuarters`** (toys): farm income paid in 1 (Q4, default), 2 or
+  all 4 quarters, the year's total unchanged.
+
+Tests: `tests/testDecisionLog.m`.
+
 ## Faults fixed
 
 | | What was wrong | What the code does now |
@@ -221,6 +252,9 @@ earlier value restores the earlier behaviour for that item (not the faults).
 | `shockNation` / `shockSteps` / `shockFactor` | 1 / 41:52 / 0.1 | — |
 | `debugChecks` | 0 (1 counts rule breaches, 2 stops) | — |
 | `logAgentPaths` | 0 | — |
+| `confirmCappedEntry` | 0 | 0: capped places checked on arrival (D7) |
+| `logDecisions` / `logMoves` / `snapshotSteps` | 0 / 0 / [] | — (measurement only) |
+| `farmPayoutQuarters` | 1 | — |
 
 `prospectLossMean` stays 2.418. Capacities are set per place as shares
 (`capacityShare`).

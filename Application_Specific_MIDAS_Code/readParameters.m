@@ -98,6 +98,10 @@ mapParameters.filePath = [];
 modelParameters.popFile = [];
 modelParameters.survivalFile = [];
 modelParameters.fertilityFile = [];
+modelParameters.farmPayoutQuarters = 1;    %(2 Dec 2026) farm income paid in 1 (Q4), 2 (Q2, Q4) or 4 quarters of the year, same annual total
+modelParameters.confirmCappedEntry = 0;    %(2 Dec 2026) 1: a plan entering school or Skilled work is acted on only if a place is free now (apply before moving; confirmedChoice); 0: places checked on arrival (D7)
+modelParameters.logMoves = 0;              %(measurement only) 1: log what each move was expected to pay (agentSummary.moveLog)
+modelParameters.logDecisions = 0;          %(measurement only) 1: classify every decision by regime (logDecision) into agentSummary.decisionLog
 modelParameters.simulationStartYear = 0;   %(30 Nov 2026) the year of model step 1, for tables with a Year column (0: years count from the start of the run)
 modelParameters.regionIDColumn = 'ADM2_PCODE';   %(30 Nov 2026) column naming regions in the population file and in region-specific tables
 modelParameters.capacityFile = [];          %(30 Nov 2026) capacity by livelihood as a share of working-age residents, optionally by Year and Region (readCapacityTable); [] = capacity as set in createUtilityLayers

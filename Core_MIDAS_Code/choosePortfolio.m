@@ -70,6 +70,8 @@ currentLocation = agent.matrixLocation;
 earnedSeasonal = isfield(modelParameters, 'earnedSeasonalIncome') && modelParameters.earnedSeasonalIncome > 0;   %(Step 6b, D11)
 logPaths = isfield(modelParameters, 'logAgentPaths') && modelParameters.logAgentPaths > 0;   %(Step 12, measurement only)
 optStats = [];
+logDecisions = isfield(modelParameters, 'logDecisions') && modelParameters.logDecisions > 0;   %(measurement only) classify each decision (logDecision)
+logMoves = isfield(modelParameters, 'logMoves') && modelParameters.logMoves > 0;   %(measurement only) what each move was expected to pay (moveLog)
 [sortedLocations,sortedIndex] = sortrows(agent.bestPortfolioValues,-1);
 sortedIndex = sortedIndex(sortedLocations > 0);
 bestLocations = sortedIndex(1:min(length(sortedIndex),agent.numBestLocation));
@@ -115,6 +117,11 @@ locationFidelity = cell(length(locationList),1);
 locationAccessCodes = cell(length(locationList),1);
 locationMovingCosts = zeros(length(locationList),1);
 bestBlockedValue = -Inf(length(locationList),1);  %best unaffordable option in each location (F13)
+%(confirmCappedEntry) apply before moving: keep every affordable plan at each
+%place, best first, so the choice can fall back when a capped place is full
+confirmEntry = isfield(modelParameters, 'confirmCappedEntry') && modelParameters.confirmCappedEntry > 0;
+rankedValues = cell(length(locationList),1); rankedPlans = cell(length(locationList),1); rankedCodes = cell(length(locationList),1);
+bestValueNoHome = -Inf(length(locationList),1);   %(measurement only; logDecisions) best affordable option at each place valued without the home value
 consideredPortfolioSet = []; %List of portfolios considered by agent across all locations in this time step
 
 %Update agent pre-requisites, with special function for education (to
@@ -261,6 +268,7 @@ for indexL = 1:length(locationList)
     %them up again)
     numPortfolios = size(nearTermPortfolioSet,1);
     portfolioValues = zeros(numPortfolios,1);
+    portfolioValuesNoHome = zeros(numPortfolios,1);   %(measurement only; logDecisions)
     portfolioAccessCodes = cell(numPortfolios,1);
     
     %for efficient matrix calculation of npv we need an array that includes
@@ -374,6 +382,7 @@ for indexL = 1:length(locationList)
         %prospectValue)
         if aspirationStage == 0
             portfolioValues(indexP) = planUtility(currentPortfolioValue, agent, discountFactor);
+            if logDecisions, portfolioValuesNoHome(indexP) = planUtility(currentPortfolioValue - homeHere, agent, discountFactor); end
         else
             %(Step 2) the aspiration is valued the way any plan is, at each
             %place where the agent knows its livelihoods: the agent's
@@ -386,8 +395,10 @@ for indexL = 1:length(locationList)
             places = find(any(agent.knowsIncomeLocation(:, aspLayers), 2))';
             if isempty(places)
                 portfolioValues(indexP) = planUtility(currentPortfolioValue, agent, discountFactor);
+                if logDecisions, portfolioValuesNoHome(indexP) = planUtility(currentPortfolioValue - homeHere, agent, discountFactor); end
             else
                 placeValues = zeros(1, numel(places));
+                placeValuesNoHome = zeros(1, numel(places));   %(measurement only; logDecisions)
                 for indexQ = 1:numel(places)
                     q = places(indexQ);
                     if seasonalMeanAspirations
@@ -413,9 +424,11 @@ for indexL = 1:length(locationList)
                     [~, aspCost] = candidateAccessCodes(aspLayers, q, utilityVariables, paidByThen);
                     series(aspStart) = series(aspStart) - aspCost;
                     placeValues(indexQ) = planUtility(series, agent, discountFactor);
+                    if logDecisions, placeValuesNoHome(indexQ) = planUtility(series - homeHere, agent, discountFactor); end
                 end
                 [bestValue, bestQ] = max(placeValues);
                 portfolioValues(indexP) = agent.aspirationOptimism * bestValue + (1 - agent.aspirationOptimism) * mean(placeValues);
+                if logDecisions, portfolioValuesNoHome(indexP) = agent.aspirationOptimism * max(placeValuesNoHome) + (1 - agent.aspirationOptimism) * mean(placeValuesNoHome); end
                 portfolioSubSet{indexP}(aspirationStage).location = places(bestQ);
             end
         end
@@ -473,6 +486,9 @@ for indexL = 1:length(locationList)
 
     %exclude new portfolios that are out of reach due to credit limit
 
+    if logDecisions && any(~exceedsCreditLimit)   %(measurement only)
+        bestValueNoHome(indexL) = max(portfolioValuesNoHome(~exceedsCreditLimit));
+    end
     portfolioValues(exceedsCreditLimit) = [];
     portfolioSubSet(exceedsCreditLimit,:) = [];
     portfolioAccessCodes(exceedsCreditLimit) = [];
@@ -489,6 +505,12 @@ for indexL = 1:length(locationList)
             agent.bestPortfolios{locationList(indexL), indexB} = portfolioSubSet{indexSorted(indexB)};
         end
         
+        if confirmEntry
+            rankedValues{indexL} = sortedValues;
+            rankedPlans{indexL} = portfolioSubSet(indexSorted);
+            rankedCodes{indexL} = portfolioAccessCodes(indexSorted);
+        end
+
         %save the best for current evaluation
         locationValue(indexL) = sortedValues(1);
         locationPortfolio{indexL} = portfolioSubSet{indexSorted(1)};
@@ -513,6 +535,9 @@ for indexL = 1:length(locationList)
     if attachmentModelIs(modelParameters, 'legacy')
         locationValue(indexL) = scaleByAttachment(locationValue(indexL), agent.currentPAScaler(locationList(indexL)), modelParameters);
         bestBlockedValue(indexL) = scaleByAttachment(bestBlockedValue(indexL), agent.currentPAScaler(locationList(indexL)), modelParameters);
+        if confirmEntry
+            rankedValues{indexL} = arrayfun(@(v) scaleByAttachment(v, agent.currentPAScaler(locationList(indexL)), modelParameters), rankedValues{indexL});
+        end
     end
 end
 agent.consideredPortfolios = consideredPortfolioSet;
@@ -525,7 +550,10 @@ agent.consideredPortfolios = consideredPortfolioSet;
 %choose the best location, breaking ties at random among finite values
 %only. if no location has a finite value, stay (F1)
 finiteLocations = find(isfinite(locationValue));
-if isempty(finiteLocations)
+if confirmEntry   %(confirmCappedEntry) the best plan whose capped places are free now
+    [choice, locationValue, locationPortfolio, locationAccessCodes] = confirmedChoice(locationList, currentLocation, ...
+        rankedValues, rankedPlans, rankedCodes, locationValue, locationPortfolio, locationAccessCodes, heldAtStart, utilityVariables, agent.currentPlan);
+elseif isempty(finiteLocations)
     choice = find(locationList == currentLocation, 1);
 else
     tied = finiteLocations(locationValue(finiteLocations) == max(locationValue(finiteLocations)));
@@ -657,6 +685,30 @@ end
 
 
 
+%(measurement only) what the agent expected a move to pay, and whether it
+%arrived to find a capped livelihood full (moveLog row: quarter, from, to,
+%expected income at the destination, expected income at home, entry refused
+%on arrival; incomes per quarter over the next four, from the agent's own
+%forecasts, weighted by its expected chance of getting in)
+if logMoves && agent.matrixLocation ~= currentLocation
+    homeIndex = find(locationList == currentLocation, 1);
+    expDest = expectedNextYear(forecastCache{agent.matrixLocation}, locationPortfolio{choice}(1).layers, accessWeight(agent.matrixLocation, :));
+    expHome = NaN;
+    if ~isempty(homeIndex) && isfinite(locationValue(homeIndex))
+        expHome = expectedNextYear(forecastCache{currentLocation}, locationPortfolio{homeIndex}(1).layers, accessWeight(currentLocation, :));
+    end
+    agent.moveLog = [agent.moveLog; currentT, currentLocation, agent.matrixLocation, expDest, expHome, any(blocked)];
+end
+
+%(measurement only) classify this decision (logDecision)
+if logDecisions
+    trainingLayers = isfinite(utilityVariables.utilityDuration(:, 2))';   % school
+    [~, complete] = prereqLinks(utilityVariables.utilityPrereqs);
+    advancedLayers = any(complete, 2)';                                   % need a completed prerequisite
+    agent = logDecision(agent, currentT, locationList, currentLocation, locationValue(choice), ...
+        bestBlockedValue, bestValueNoHome, heldAtStart, newLayers, trainingLayers, advancedLayers);
+end
+
 %Calculate proportion of portfolios generated that were backCasted
 agent.backCastProportion(currentT) = backCastCount / max(1, totalPortfoliosCreated);   %(Step 4, M7) 0, not 0/0, when no random plans were made
 
@@ -677,4 +729,66 @@ gainCurvature = 1 - agent.rValue;
 lossCurvature = agent.lossCurvature;
 if isempty(lossCurvature) || isnan(lossCurvature), lossCurvature = gainCurvature; end
 v = prospectValue(series(:)', gainCurvature, lossCurvature, -agent.prospectLoss) * discountFactor;
+end
+
+function e = expectedNextYear(forecast, layers, weight)
+%expectedNextYear  (measurement only; logMoves) Mean expected income per
+%   quarter over the next four from the agent's forecast at a place, for the
+%   livelihoods of a plan's first stage; unknown incomes count as 0
+if isempty(forecast), e = NaN; return, end
+f = forecast(:, 1:min(4, size(forecast, 2)));
+f(~isfinite(f)) = 0;
+e = mean((double(layers(:)') .* weight) * f);
+end
+
+function [choice, locationValue, locationPortfolio, locationAccessCodes] = confirmedChoice(locationList, currentLocation, ...
+    rankedValues, rankedPlans, rankedCodes, locationValue, locationPortfolio, locationAccessCodes, heldAtStart, uv, currentPlan)
+%confirmedChoice  (modelParameters.confirmCappedEntry) Applying before moving.
+%   The agent's affordable plans everywhere, best first (ties at random), are
+%   tried in turn; the first whose newly entered hard-capped livelihoods (school,
+%   Skilled) all have a free place now, by live occupancy, is chosen. A plan
+%   needing a full place is passed over before any move or payment, instead of
+%   the agent moving and finding the place taken (D7). If nothing qualifies the
+%   agent stays with its current plan (F1). The choice still rests on the
+%   agent's beliefs about openings; only the plan it would act on is checked.
+vals = []; loc = []; rank = [];
+for i = 1:numel(locationList)
+    v = rankedValues{i}(:);
+    vals = [vals; v]; loc = [loc; repmat(i, numel(v), 1)]; rank = [rank; (1:numel(v))']; %#ok<AGROW>
+end
+ok = isfinite(vals); vals = vals(ok); loc = loc(ok); rank = rank(ok);
+home = find(locationList == currentLocation, 1);
+choice = home;
+if isempty(vals)
+    locationPortfolio{home} = currentPlan;
+    return
+end
+shuffle = randperm(numel(vals));          % ties broken at random
+[~, order] = sort(vals(shuffle), 'descend');
+order = shuffle(order);
+useLive = isfield(uv, 'liveCount');
+if useLive
+    live = uv.liveCount;
+    live(currentLocation, :) = live(currentLocation, :) - heldAtStart;
+end
+for c = order(:)'
+    i = loc(c); dest = locationList(i);
+    plan = rankedPlans{i}{rank(c)};
+    layers = logical(plan(1).layers);
+    kept = layers & heldAtStart & (dest == currentLocation);
+    if useLive
+        full = live(dest, :) >= uv.nExpected(dest, :);
+    else
+        full = ~uv.hasOpenSlots(dest, :);
+    end
+    if ~any(layers & ~kept & logical(uv.hardSlotCountYN(dest, :)) & full)
+        choice = i;
+        locationValue(i) = vals(c);
+        locationPortfolio{i} = plan;
+        locationAccessCodes{i} = rankedCodes{i}{rank(c)};
+        return
+    end
+end
+locationPortfolio{home} = currentPlan;     % nothing could be confirmed: stay as before
+locationAccessCodes{home} = [];
 end

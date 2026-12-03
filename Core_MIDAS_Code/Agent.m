@@ -88,6 +88,8 @@ classdef Agent < handle
        attachmentStarted    %(Step 10) false until updateAttachment has set the starting attachment
        optionLog            %(Step 12, measurement) one row per decision: the options faced (optionStatsFinish)
        lastOptions          %(Step 12, measurement) the last row of optionLog
+       decisionLog          %(measurement; logDecisions) one row per decision, classified by regime (logDecision)
+       moveLog              %(measurement; logMoves) one row per move: what it was expected to pay (choosePortfolio)
    end
    
    events
