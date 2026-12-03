@@ -744,51 +744,49 @@ end
 function [choice, locationValue, locationPortfolio, locationAccessCodes] = confirmedChoice(locationList, currentLocation, ...
     rankedValues, rankedPlans, rankedCodes, locationValue, locationPortfolio, locationAccessCodes, heldAtStart, uv, currentPlan)
 %confirmedChoice  (modelParameters.confirmCappedEntry) Applying before moving.
-%   The agent's affordable plans everywhere, best first (ties at random), are
-%   tried in turn; the first whose newly entered hard-capped livelihoods (school,
-%   Skilled) all have a free place now, by live occupancy, is chosen. A plan
-%   needing a full place is passed over before any move or payment, instead of
-%   the agent moving and finding the place taken (D7). If nothing qualifies the
-%   agent stays with its current plan (F1). The choice still rests on the
-%   agent's beliefs about openings; only the plan it would act on is checked.
-vals = []; loc = []; rank = [];
-for i = 1:numel(locationList)
-    v = rankedValues{i}(:);
-    vals = [vals; v]; loc = [loc; repmat(i, numel(v), 1)]; rank = [rank; (1:numel(v))']; %#ok<AGROW>
-end
-ok = isfinite(vals); vals = vals(ok); loc = loc(ok); rank = rank(ok);
-home = find(locationList == currentLocation, 1);
-choice = home;
-if isempty(vals)
-    locationPortfolio{home} = currentPlan;
-    return
-end
-shuffle = randperm(numel(vals));          % ties broken at random
-[~, order] = sort(vals(shuffle), 'descend');
-order = shuffle(order);
+%   Each place is valued by its best affordable plan whose newly entered
+%   hard-capped livelihoods (school, Skilled) all have a free place now, by
+%   live occupancy; plans needing a full place are passed over before any
+%   move or payment, instead of the agent moving and finding the place taken
+%   (D7). The agent then takes the place worth most, ties broken at random
+%   among finite values; if none is finite it stays with its current plan
+%   (F1). Plans are still ranked on the agent's beliefs about openings; only
+%   whether a place is free now is checked.
 useLive = isfield(uv, 'liveCount');
 if useLive
     live = uv.liveCount;
     live(currentLocation, :) = live(currentLocation, :) - heldAtStart;
 end
-for c = order(:)'
-    i = loc(c); dest = locationList(i);
-    plan = rankedPlans{i}{rank(c)};
-    layers = logical(plan(1).layers);
-    kept = layers & heldAtStart & (dest == currentLocation);
+for i = 1:numel(locationList)
+    dest = locationList(i);
     if useLive
         full = live(dest, :) >= uv.nExpected(dest, :);
     else
         full = ~uv.hasOpenSlots(dest, :);
     end
-    if ~any(layers & ~kept & logical(uv.hardSlotCountYN(dest, :)) & full)
-        choice = i;
-        locationValue(i) = vals(c);
-        locationPortfolio{i} = plan;
-        locationAccessCodes{i} = rankedCodes{i}{rank(c)};
-        return
+    locationValue(i) = -Inf;
+    for r = 1:numel(rankedValues{i})
+        layers = logical(rankedPlans{i}{r}(1).layers);
+        kept = layers & heldAtStart & (dest == currentLocation);
+        if ~any(layers & ~kept & logical(uv.hardSlotCountYN(dest, :)) & full)
+            locationValue(i) = rankedValues{i}(r);
+            locationPortfolio{i} = rankedPlans{i}{r};
+            locationAccessCodes{i} = rankedCodes{i}{r};
+            break
+        end
     end
 end
-locationPortfolio{home} = currentPlan;     % nothing could be confirmed: stay as before
-locationAccessCodes{home} = [];
+home = find(locationList == currentLocation, 1);
+finiteLocations = find(isfinite(locationValue));
+if isempty(finiteLocations)
+    choice = home;
+    locationPortfolio{home} = currentPlan;     % nothing could be confirmed: stay as before
+    locationAccessCodes{home} = [];
+else
+    tied = finiteLocations(locationValue(finiteLocations) == max(locationValue(finiteLocations)));
+    choice = tied(1);
+    if length(tied) > 1
+        choice = tied(randperm(length(tied), 1));
+    end
+end
 end
