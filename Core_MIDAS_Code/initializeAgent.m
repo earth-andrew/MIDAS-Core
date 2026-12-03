@@ -121,6 +121,8 @@ newAgent.currentPAScaler = zeros(size(utilityVariables.utilityBaseLayers,1),1); 
 newAgent.homeValue = homeValue;   %(Step 10)
 newAgent.attachmentStarted = false;
 newAgent.optionLog = zeros(0, 7);   %(Step 12, measurement)
+newAgent.decisionLog = zeros(0, 11);   %(measurement; logDecisions)
+newAgent.moveLog = zeros(0, 6);   %(measurement; logMoves)
 newAgent.lastOptions = [];   %(Step 10) updateAttachment sets the starting attachment at the agent's place
 
 newAgent.numRandomLocation = numRandomLocation;

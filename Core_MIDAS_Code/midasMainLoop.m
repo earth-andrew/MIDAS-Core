@@ -52,6 +52,7 @@ if debugChecks
 end
 
 aspState = struct();   %(Step 12)
+snapshots = {};   %(measurement only; snapshotSteps)
 layoffHistory = zeros(numLocations, numLayers, modelParameters.timeSteps);   %(30 Nov 2026) used with a capacity schedule
 capacityHistory = zeros(numLocations, numLayers, modelParameters.timeSteps);
 for indexT = 1:modelParameters.timeSteps
@@ -471,6 +472,9 @@ for indexT = 1:modelParameters.timeSteps
     if isfield(modelParameters, 'logAgentPaths') && modelParameters.logAgentPaths > 0
         aspState = trackAspirations(agentList(aliveList), indexT, aspState, modelParameters);
     end
+    if isfield(modelParameters, 'snapshotSteps') && any(modelParameters.snapshotSteps == indexT)   %(measurement only) each living agent's state at chosen steps
+        snapshots{end+1} = agentSnapshot(agentList(aliveList), indexT); %#ok<AGROW>
+    end
     if debugChecks
         checkState = checkInvariants(agentList(aliveList), utilityVariables, modelParameters, indexT, checkState);
         invariantLog('flush', indexT);
@@ -545,6 +549,9 @@ outputs.aspirationHistory = aspirationHistory;
 if isfield(modelParameters, 'logAgentPaths') && modelParameters.logAgentPaths > 0   %(Step 12)
     outputs.aspirationLog = finishAspirationLog(aspState, modelParameters.timeSteps);
 end
+if isfield(modelParameters, 'snapshotSteps') && ~isempty(modelParameters.snapshotSteps)
+    outputs.snapshots = snapshots;
+end
 if debugChecks
     outputs.checks = invariantLog('get');
     outputs.checks.nExpected = utilityVariables.nExpected;
@@ -571,6 +578,7 @@ agentSummary.numPeriodsEvaluate = [agentList(:).numPeriodsEvaluate]';
 agentSummary.numPeriodsMemory = [agentList(:).numPeriodsMemory]';
 agentSummary.discountRate = [agentList(:).discountRate]';
 agentSummary.rValue = [agentList(:).rValue]';
+agentSummary.homeValue = arrayfun(@(a) firstOrNaN(a.homeValue), agentList(:));   %(Step 10) worth of being fully at home, per quarter
 agentSummary.bList = [agentList(:).bList]';
 agentSummary.TOD = [agentList(:).TOD]';
 agentSummary.trapped = [agentList(:).trapped]';
@@ -590,6 +598,8 @@ tempTraining = cell(length(agentList),1);
 tempExperience = cell(length(agentList),1);
 tempDiploma = cell(length(agentList),1);
 tempOptionLog = cell(length(agentList),1);
+tempDecisionLog = cell(length(agentList),1);
+tempMoveLog = cell(length(agentList),1);
 
 for indexI = 1:length(agentList)
     tempCurrentPortfolio{indexI} = agentList(indexI).currentPortfolio;
@@ -604,6 +614,8 @@ for indexI = 1:length(agentList)
     tempIncomeHistory{indexI} = agentList(indexI).incomeHistory;
     tempDiploma{indexI} = agentList(indexI).diploma;
     tempOptionLog{indexI} = agentList(indexI).optionLog;   %(Step 12)
+    tempDecisionLog{indexI} = agentList(indexI).decisionLog;   %(measurement; logDecisions)
+    tempMoveLog{indexI} = agentList(indexI).moveLog;   %(measurement; logMoves)
     try
     tempNetwork{indexI} = [agentList(indexI).network(:).id];
     catch
@@ -627,6 +639,8 @@ agentSummary.wealthHistory = tempWealthHistory;
 agentSummary.incomeHistory = tempIncomeHistory;
 agentSummary.diploma = tempDiploma;
 agentSummary.optionLog = tempOptionLog;   %(Step 12, measurement)
+agentSummary.decisionLog = tempDecisionLog;   %(measurement; logDecisions)
+agentSummary.moveLog = tempMoveLog;   %(measurement; logMoves)
 
 outputs.agentSummary = agentSummary;
 
@@ -644,3 +658,7 @@ fprintf([runName '- completed.\n']);
 toc;
 end
 
+function v = firstOrNaN(x)
+%firstOrNaN  x, or NaN when x is empty (agents created before a field existed)
+if isempty(x), v = NaN; else, v = x(1); end
+end

@@ -33,7 +33,9 @@ n = height(locations);
 regions = unique(reg);
 placeIds = strings(n, 1);
 if any(regions ~= "all")
-    placeIds = string(locations.(['source_' regionCol]));
+    idCol = ['source_' regionCol];   % shape-file maps carry the region as source_<name>; other maps by its own name
+    if ~ismember(idCol, locations.Properties.VariableNames), idCol = regionCol; end
+    placeIds = string(locations.(idCol));
     unknown = setdiff(regions(regions ~= "all"), placeIds);
     if ~isempty(unknown)
         error('readRateTable:region', '%s: regions not on the map: %s', file, strjoin(unknown, ', '));

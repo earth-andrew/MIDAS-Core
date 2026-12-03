@@ -166,11 +166,8 @@ for indexI = 1:numLevels
     %mark the administrative unit that owns the location of the city center
     adminUnits(:,indexI) = tempMap(cityCenterLocations(:,2));
     
-    %use image processing tools to identify the edges between bordering
-    %units in this layer
-    tempBorder = edge(tempMap,'sobel',0.1);
-    tempBorder = bwmorph(tempBorder,'diag');
-    borders(:,:,indexI) = tempBorder;
+    %the boundaries between units in this layer (for drawing the map)
+    borders(:,:,indexI) = mapBorders(tempMap);
 end
 
 [listX, listY] = ind2sub([sizeX sizeY],cityCenterLocations(:,2));

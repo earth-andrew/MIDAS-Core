@@ -106,6 +106,16 @@ incomeQs =[1 1 1 1; ... %unskilled 1
     0 0 0 1; ... %ag 1 %Initial 0 0 0 1
     0 0 0 1; ... %ag 2 %Initial 0 0 0 1
     0 0 0 0];  %school
+%(2 Dec 2026) farm income paid in 1 (Q4, default), 2 (Q2 and Q4) or all 4
+%quarters, the year's total unchanged (quarterShare below normalises)
+if isfield(modelParameters, 'farmPayoutQuarters') && ~isempty(modelParameters.farmPayoutQuarters)
+    switch modelParameters.farmPayoutQuarters
+        case 1, incomeQs(4:5, :) = repmat([0 0 0 1], 2, 1);
+        case 2, incomeQs(4:5, :) = repmat([0 1 0 1], 2, 1);
+        case 4, incomeQs(4:5, :) = 1;
+        otherwise, error('createUtilityLayers:farmPayoutQuarters', 'farmPayoutQuarters must be 1, 2 or 4');
+    end
+end
 
 % N x 2 Matrix specifying the [minimum, maximum] number of cycles that each layer entails
 utilityDuration = [4 inf; %unskilled 1

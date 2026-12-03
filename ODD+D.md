@@ -112,7 +112,7 @@ Finding the best portfolio under time limits and a non-linear value function is 
 2. **Plans at each place.** At home the current plan; the best plans remembered there (`numBestPortfolio`, 2); and new random plans (`numRandomPortfolio`, 3) drawn from livelihoods the agent knows there, plus livelihoods it knows anywhere but cannot yet take, which can only be aspirations. A plan is a sequence of stages: what to hold now, then (if the plan aims at something not yet open) a saving or training stage, then the aspiration. Identical plans count once.
 3. **Feasibility.** A stage keeps only livelihoods that exist at the place, whose completed prerequisites the agent holds and whose stacked prerequisites are in the plan. A plan whose costs would push wealth below the credit limit is excluded, except the current plan at home, so staying is always possible (D4).
 4. **Value.** Each plan's net amount per quarter is built from the agent's forecast at that place, each livelihood weighted by the agent's belief that it would get in and by its utility weight; access costs, moving costs and consumption need are subtracted in the quarters they fall; seasonal income counts only in proportion to the effort the plan can put in before the payout (D11). An aspiration is valued at every place where the agent knows its livelihoods, from their seasonal mean incomes, and the plan takes the value at the best such place (`aspirationOptimism` 1) or the average (0).
-5. **Choice.** The agent keeps the best plan at each place and moves to the place whose best plan is worth most, breaking ties at random among finite values; if no place has a finite value it stays (F1). It pays moving and access costs, and enters each newly chosen capped livelihood only if a place is open there now; otherwise it goes without it. It is flagged as trapped if an option it could not afford was worth more than the one it took.
+5. **Choice.** The agent keeps the best plan at each place and moves to the place whose best plan is worth most, breaking ties at random among finite values; if no place has a finite value it stays (F1). It applies before acting: its affordable plans everywhere are tried best first, and the first whose newly entered capped livelihoods (school, Skilled) all have a free place now is taken, so a plan needing a full place is passed over before any move or payment (`confirmCappedEntry` = 1, the default). The agent still ranks plans on its beliefs about openings; only the plan it would act on is checked. It then pays moving and access costs. With `confirmCappedEntry` = 0 (the behaviour before December 2026) it acts on its best plan and finds out on arrival: a newly chosen capped livelihood with no place open goes without. It is flagged as trapped if an option it could not afford was worth more than the one it took.
 
 ![Livelihood decision: an agent compares a few plans at a few places and takes the best it can afford](figures/odd-livelihood-decision.png)
 
@@ -174,7 +174,7 @@ Random: initial place, age and sex; traits; births and deaths; order in which ag
 
 ### II.x Observation
 
-**II.x.a Collected.** Per quarter: migrations and the origin–destination matrix, population and occupancy by place and livelihood, incomes, wealth, trapped agents. Per agent: plans, moves, income and wealth histories. `summarizeRun` reduces these to standard measures (migration, income, inequality, occupations, trapped share, mobility by time in place). Options: rule checks every quarter (`debugChecks`), and logs of the options each agent faced and of every aspiration taken up, achieved or abandoned (`logAgentPaths`).
+**II.x.a Collected.** Per quarter: migrations and the origin–destination matrix, population and occupancy by place and livelihood, incomes, wealth, trapped agents. Per agent: plans, moves, income and wealth histories. `summarizeRun` reduces these to standard measures (migration, income, inequality, occupations, trapped share, mobility by time in place). Options: rule checks every quarter (`debugChecks`), and logs of the options each agent faced and of every aspiration taken up, achieved or abandoned (`logAgentPaths`); every decision classified as voluntary mobility, involuntary immobility (a better option elsewhere was unaffordable), staying by choice (another place would have been better without the value of home), change in place or nothing better, with upskilling flags and per-agent histories (`logDecisions`); every move with its expected and realised income and whether entry was refused on arrival (`logMoves`); and each living agent's state at chosen steps (`snapshotSteps`).
 
 **II.x.b Emergent.** Migration flows and their timing, seasonal round trips, concentration in hubs, who is trapped, who reaches skilled work, and the spread of income and wealth.
 
@@ -339,6 +339,9 @@ Defaults from `readParameters.m`; Toy A values where `tests/toyConfig.m` overrid
 | `decayPerStep` / `interactBump` / `shareBump` | Tie decay and growth | 0.002 / 0.01 / 0.001 | |
 | `connectionsMean` | Starting ties per agent | 2 ± 2 | |
 | `debugChecks` / `logAgentPaths` | Rule checks / agent logs | 0 / 0 | 1 / 0 |
+| `logDecisions` / `logMoves` / `snapshotSteps` | Decision, move and snapshot logs (measurement only) | 0 / 0 / [] | |
+| `confirmCappedEntry` | Apply for capped livelihoods before moving | 1 | 0 (check on arrival) |
+| `farmPayoutQuarters` | Quarters farm income is paid in (toys; same annual total) | 1 | |
 
 ## References
 

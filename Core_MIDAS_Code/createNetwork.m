@@ -41,7 +41,7 @@ if(~isempty(mapParameters.r1))
 end
 
 
-distanceMatrix = squareform(pdist([listX listY]));
+distanceMatrix = sqrt((listX(:) - listX(:)').^2 + (listY(:) - listY(:)').^2);   %distances between all pairs of places
 
 
 %make a list of new connections and randomize order - likelihood of link
