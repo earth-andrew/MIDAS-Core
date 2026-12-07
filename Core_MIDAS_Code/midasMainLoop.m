@@ -17,6 +17,16 @@ sizeArray = size(utilityVariables.utilityHistory);
 if ~isfield(modelParameters, 'randomLearnMaxLength'), modelParameters.randomLearnMaxLength = 6; end
 earnedSeasonal = isfield(modelParameters, 'earnedSeasonalIncome') && modelParameters.earnedSeasonalIncome > 0;   %(Step 6b, D11)
 debugOn = isfield(modelParameters, 'debugChecks') && modelParameters.debugChecks > 0;
+%(7 Dec 2026) parents may pay for their children's schooling (assignParents, schoolCostSplit);
+%children alive at the start are given parents from among the adults where they live
+parentSupport = isfield(modelParameters, 'parentSchoolSupport') && modelParameters.parentSchoolSupport > 0;
+if parentSupport
+    for indexA = find(aliveList)
+        if agentList(indexA).age < modelParameters.parentSupportAge
+            agentList(indexA) = assignParents(agentList(indexA), [], agentList, aliveList, modelParameters, agentParameters);
+        end
+    end
+end
 
 %create any other outcome variables of interest
 countAgentsPerLayer = zeros(numLocations, numLayers, modelParameters.timeSteps);
@@ -177,6 +187,7 @@ for indexT = 1:modelParameters.timeSteps
                 agentList(agentParameters.currentID) = newBaby;
                 agentParameters.currentID = agentParameters.currentID + 1;
                 newBaby.matrixLocation = currentAgent.matrixLocation;
+                if parentSupport, newBaby = assignParents(newBaby, currentAgent, agentList, aliveList, modelParameters, agentParameters); end   %(7 Dec 2026)
                 newBaby.DOB = indexT;
                 newBaby.moveHistory = [indexT currentAgent.matrixLocation currentAgent.visX currentAgent.visY];
                 newBaby.visX = currentAgent.visX;
@@ -582,6 +593,10 @@ agentSummary.homeValue = arrayfun(@(a) firstOrNaN(a.homeValue), agentList(:));  
 agentSummary.bList = [agentList(:).bList]';
 agentSummary.TOD = [agentList(:).TOD]';
 agentSummary.trapped = [agentList(:).trapped]';
+agentSummary.motherID = [agentList(:).motherID]';   %(7 Dec 2026) parents (NaN: none, or parentSchoolSupport off)
+agentSummary.fatherID = [agentList(:).fatherID]';
+agentSummary.paidForChildren = [agentList(:).paidForChildren]';   %school costs paid for its children
+agentSummary.schoolPaidByParents = [agentList(:).schoolPaidByParents]';   %school costs its parents paid for it
 
 tempCurrentPortfolio = cell(length(agentList),1);
 tempFirstPortfolio = cell(length(agentList),1);

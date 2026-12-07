@@ -123,6 +123,9 @@ newAgent.attachmentStarted = false;
 newAgent.optionLog = zeros(0, 7);   %(Step 12, measurement)
 newAgent.decisionLog = zeros(0, 11);   %(measurement; logDecisions)
 newAgent.moveLog = zeros(0, 6);   %(measurement; logMoves)
+newAgent.mother = []; newAgent.father = [];   %(7 Dec 2026) set by assignParents when parentSchoolSupport is on
+newAgent.motherID = NaN; newAgent.fatherID = NaN;
+newAgent.fatherCostShare = NaN; newAgent.parentsWilling = false; newAgent.paidForChildren = 0; newAgent.schoolPaidByParents = 0;
 newAgent.lastOptions = [];   %(Step 10) updateAttachment sets the starting attachment at the agent's place
 
 newAgent.numRandomLocation = numRandomLocation;

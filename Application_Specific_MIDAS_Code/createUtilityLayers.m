@@ -217,12 +217,20 @@ end
 
 utilityAccessCosts = [];
 
+%(4 Dec 2026) educationCost may be one value for every place or one per
+%place (e.g. school fees waived in some places)
+educationCost = modelParameters.educationCost(:);
+if numel(educationCost) == 1, educationCost = repmat(educationCost, size(locations,1), 1); end
+if numel(educationCost) ~= size(locations,1)
+    error('createUtilityLayers:educationCost', 'educationCost must be one value or one per place (%d)', size(locations,1));
+end
+
 for indexK = 1:size(locations,1)
 
     utilityAccessCosts = [utilityAccessCosts; ...
         (indexK - 1)*3 + 1 modelParameters.smallFarmCost; %cost of buying small farm %original 1000
         (indexK - 1)*3 + 2 modelParameters.largeFarmCost; %cost of growing to a large farm %original 4000
-        (indexK - 1)*3 + 3 modelParameters.educationCost; %cost of going to school %original 5000
+        (indexK - 1)*3 + 3 educationCost(indexK); %cost of going to school %original 5000
         ];
 end
 

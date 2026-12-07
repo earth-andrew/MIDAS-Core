@@ -40,7 +40,7 @@ This protocol describes the MIDAS core model as it stands on `main` of this repo
 
 | Entity | State variables |
 | --- | --- |
-| Agent | age, sex, place; current plan (stages of livelihoods with durations, possibly ending in an aspiration); livelihoods held now; wealth (may be negative); access codes paid; experience and certifications per livelihood; seasonal effort accrued per place; memory of which incomes it has seen (place × livelihood × quarter); places it knows; belief that it could enter each livelihood at each place; best plans and their values at places it has evaluated; recently left places; network ties and what partners last intended to send; place attachment per place (when on); traits drawn at birth (see Parameters) |
+| Agent | age, sex, place; current plan (stages of livelihoods with durations, possibly ending in an aspiration); livelihoods held now; wealth (may be negative); access codes paid; experience and certifications per livelihood; seasonal effort accrued per place; memory of which incomes it has seen (place × livelihood × quarter); places it knows; belief that it could enter each livelihood at each place; best plans and their values at places it has evaluated; recently left places; network ties and what partners last intended to send; place attachment per place (when on); mother and named father, the father's share of school costs and whether the family will pay for schooling (`parentSchoolSupport`); traits drawn at birth (see Parameters) |
 | Place | income of each livelihood each quarter; capacity (expected number of holders) and whether it is a hard cap; whether each livelihood exists there; occupancy; access costs; position in the administrative hierarchy |
 | Livelihood | income form and level by place and quarter; time use per quarter; minimum and maximum duration; prerequisites (stacked or completed); which quarters it pays and how much effort a payout needs (seasonal livelihoods) |
 | Network tie | strength, decaying each quarter and growing with interaction and with income shared |
@@ -162,7 +162,7 @@ Finding the best portfolio under time limits and a non-linear value function is 
 
 ### II.vii Collectives
 
-None are modelled as entities. Places and network neighbourhoods act as groups only through crowding and information.
+None are modelled as entities. Places and network neighbourhoods act as groups only through crowding and information. Parents are linked to their children only to pay for schooling (`parentSchoolSupport`): there are no households and no joint decisions.
 
 ### II.viii Heterogeneity
 
@@ -188,7 +188,7 @@ Random: initial place, age and sex; traits; births and deaths; order in which ag
 
 ### III.ii Initialisation
 
-**III.ii.a Initial state.** The map is built (random, or from shape files), then demography: each starting agent gets a place in proportion to the application's population weights (Toy A: random weights), and a sex and an age from that place's distributions. Traits are drawn (see Parameters). Agents of decision age get a starting plan drawn from livelihoods selectable and available at their place, with its access codes marked paid; younger agents start inert (`childrenInert`). Agents know no incomes at the start. The network starts with about `connectionsMean` (2 ± 2) ties per agent, more likely to agents in nearby places. During spin-up (`spinupTime`, 10 quarters) agents earn, interact and learn but do not decide, so they enter the first decision with some memory.
+**III.ii.a Initial state.** The map is built (random, or from shape files), then demography: each starting agent gets a place in proportion to the application's population weights (Toy A: random weights), and a sex and an age from that place's distributions. Traits are drawn (see Parameters). Agents of decision age get a starting plan drawn from livelihoods selectable and available at their place, with its access codes marked paid; younger agents start inert (`childrenInert`). With `parentSchoolSupport`, agents younger than `parentSupportAge` are given a mother and a father from the adult women and men of their place (`assignParents`). Agents know no incomes at the start. The network starts with about `connectionsMean` (2 ± 2) ties per agent, more likely to agents in nearby places. During spin-up (`spinupTime`, 10 quarters) agents earn, interact and learn but do not decide, so they enter the first decision with some memory.
 
 **III.ii.b Variation.** Initialisation is stochastic; with a fixed seed it is identical.
 
@@ -242,7 +242,7 @@ where *o* is 1 if the latest news the agent has (its own, or passed on by a part
 
 **6. Choice, moving and entry** (`choosePortfolio`, `exceedsCredit`, `candidateAccessCodes`). Described in II.ii.c. Moving costs depend on the number of administrative borders crossed (`movingAdminCosts`; Toy A: 5 to another place in the same region, 10 to another region in the same nation, 20 to another nation) plus an optional distance cost. Each access code is paid once.
 
-**7. Credit and consumption** (D6, D10; `exceedsCredit`, `subsistenceNeed`, `settleIncome`). A plan with new costs is out of reach if paying them would take wealth below −`creditMultiplier` (0.3) × the access costs the agent has already paid; plans with no new costs are never blocked. Each quarter an agent's wealth changes by income − need − what it shares out; need is `subsistenceCost` per quarter (0 by default; an application can make it depend on place, age or time).
+**7. Credit and consumption** (D6, D10; `exceedsCredit`, `subsistenceNeed`, `settleIncome`). A plan with new costs is out of reach if paying them would take wealth below −`creditMultiplier` (0.3) × the access costs the agent has already paid; plans with no new costs are never blocked. With `parentSchoolSupport` (on by default), the school access costs of an agent younger than `parentSupportAge` are paid by its parents: the father pays the child's drawn share and the mother the rest, each only if this credit rule lets them; if one cannot or has died the other pays it all if they can; otherwise the child pays (`schoolCostSplit`). The child's choice counts costs its parents would pay as costing it nothing. Each quarter an agent's wealth changes by income − need − what it shares out; need is `subsistenceCost` per quarter (0 by default; an application can make it depend on place, age or time).
 
 **8. Networks, sharing and learning** (`interact`, `chooseNewLink`, main loop).
 
@@ -325,6 +325,9 @@ Defaults from `readParameters.m`; Toy A values where `tests/toyConfig.m` overrid
 | `schoolLength` | Length of school, quarters | 16 | |
 | `movingAdminCosts` | Moving cost by border crossed (none, place, region, nation) | 0 0 0 0 | 0 5 10 20 |
 | `creditMultiplier` | Borrowing limit, × access costs paid | 0.3 | |
+| `parentSchoolSupport` / `parentSupportAge` | Parents pay for children's schooling / until this age (years) | 1 / 25 | |
+| `fatherCostShareMean` / `SD` | Father's share of a child's school costs (drawn per child) | 0.5 / 0.25 | |
+| `parentSupportWillingness` | Probability a family pays for schooling at all | 1 | |
 | `subsistenceCost` | Consumption need per quarter | 0 | |
 | `earnedSeasonalIncome` | Seasonal payouts must be earned (D11) | 1 | |
 | `keepAnchorLocations` / `maxAnchorLocations` | Keep recently left places in view (M11) | 1 / 1 | |
