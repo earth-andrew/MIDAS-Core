@@ -123,6 +123,38 @@ later reversed.
 
 Tests: `tests/testDecisionLog.m`.
 
+## Parents pay for schooling (7 December 2026)
+
+Experiments found that waiving a school fee entirely raised schooling far
+more than any lower fee did: youth with no wealth of their own, often in debt
+from their consumption needs, could not pay even a token fee under the credit
+rule (a young agent has paid no access costs, so it can borrow nothing). In
+reality parents pay. MIDAS has no households, so parents are named rather
+than modelled as a family that decides together.
+
+- **`parentSchoolSupport`** (default 1 from 7 December 2026; 0: children pay
+  their own, as before). Each child gets a mother (the agent who gave birth)
+  and a named father, a random adult man where the child lives, from the
+  mother's network if there is one (`assignParents`). Children alive at the
+  start get an adult woman and man from their place. Parents need not live
+  together or with the child.
+- For a child younger than `parentSupportAge` (25), the access costs of
+  training livelihoods (school) are paid by its parents: the father pays the
+  child's `fatherCostShare` (drawn per child: `fatherCostShareMean` 0.5,
+  `fatherCostShareSD` 0.25) and the mother the rest, each only if the credit
+  rule lets them; if one cannot or has died, the other pays it all if they
+  can; if neither can, the child pays (`schoolCostSplit`). A child's family
+  pays at all with probability `parentSupportWillingness` (1). The child's
+  choice values costs its parents would pay as costing it nothing. Other
+  costs (land, moving) are always the agent's own.
+- Parents pay whenever they can; they do not weigh the payment against their
+  own plans. Joint family decisions could be built on these links later.
+- `agentSummary` gains `motherID`, `fatherID`, `paidForChildren` (school costs
+  paid for one's children) and `schoolPaidByParents`.
+- `educationCost` may be one value per place (e.g. fees waived in some places).
+
+Tests: `tests/testParentSupport.m`.
+
 ## Faults fixed
 
 | | What was wrong | What the code does now |
@@ -255,6 +287,9 @@ earlier value restores the earlier behaviour for that item (not the faults).
 | `confirmCappedEntry` | 1 | 0: capped places checked on arrival (D7) |
 | `logDecisions` / `logMoves` / `snapshotSteps` | 0 / 0 / [] | — (measurement only) |
 | `farmPayoutQuarters` | 1 | — |
+| `parentSchoolSupport` / `parentSupportAge` | 1 / 25 years | 0: children pay their own school costs |
+| `fatherCostShareMean` / `SD` | 0.5 / 0.25 | — |
+| `parentSupportWillingness` | 1 | — |
 
 `prospectLossMean` stays 2.418. Capacities are set per place as shares
 (`capacityShare`).

@@ -134,6 +134,10 @@ n = height(S);
 A.id = S.id(:)'; A.rValue = S.rValue(:)'; A.discountRate = S.discountRate(:)'; A.TOD = S.TOD(:)';
 A.memory = S.numPeriodsMemory(:)';
 if ismember('homeValue', S.Properties.VariableNames), A.homeValue = S.homeValue(:)'; end
+A.gender = S.gender(:)';   % 1 male, 2 female
+if ismember('paidForChildren', S.Properties.VariableNames)   %(7 Dec 2026) parents paying for schooling
+    A.paidForChildren = S.paidForChildren(:)'; A.schoolPaidByParents = S.schoolPaidByParents(:)';
+end
 A.firstPlace = NaN(1, n); A.lastPlace = NaN(1, n); A.nMoves = zeros(1, n); A.tBorn = NaN(1, n);
 A.optMean = NaN(n, 6); A.optEarly = NaN(n, 6); A.optLate = NaN(n, 6); A.nDecisions = zeros(1, n);
 A.experience = []; A.incomeRecent = NaN(1, n);

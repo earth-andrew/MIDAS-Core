@@ -203,6 +203,7 @@ for indexL = 1:length(locationList)
     %the location numbered indexL)
     recentIncome = knownRecentIncome(agent, utilityVariables, locationList(indexL), currentT, modelParameters);
     entryCosts = layerEntryCosts(utilityVariables, locationList(indexL), agent.accessCodesPaid);
+    entryCosts = ownEntryCosts(entryCosts, agent, utilityVariables, locationList(indexL), modelParameters);   %(7 Dec 2026) school paid by parents costs the agent nothing
     %(D5) only livelihoods that exist here can be taken here
     availableHere = utilityVariables.layerAvailable(locationList(indexL), :)';
     selectableHere = selectable & availableHere;
@@ -342,6 +343,7 @@ for indexL = 1:length(locationList)
 
         %(F3b: use this candidate, portfolioSubSet{indexP}, not portfolioSet{indexP})
         [accessCostCodes, newCosts] = candidateAccessCodes(portfolioSubSet{indexP}(1).layers, locationList(indexL), utilityVariables, agent.accessCodesPaid);
+        newCosts = schoolCostSplit(agent, accessCostCodes, utilityVariables, modelParameters);   %(7 Dec 2026) the agent's own share: parents may pay for school
         
 
         %add these costs to the first element in the time series, and store
@@ -629,8 +631,14 @@ end
 
 %pay any access costs necessary to make use of this layer
 codesToPay = locationAccessCodes{choice};  %(F14: the location chosen)
-newCosts = sum(utilityVariables.utilityAccessCosts(codesToPay,2));
+[newCosts, parentPay] = schoolCostSplit(agent, codesToPay, utilityVariables, modelParameters);   %(7 Dec 2026) parents may pay for school
 agent.wealth = agent.wealth - newCosts;
+agent.schoolPaidByParents = agent.schoolPaidByParents + sum(parentPay);
+parents = {agent.mother, agent.father};
+for indexK = find(parentPay > 0)
+    parents{indexK}.wealth = parents{indexK}.wealth - parentPay(indexK);
+    parents{indexK}.paidForChildren = parents{indexK}.paidForChildren + parentPay(indexK);
+end
 agent.accessCodesPaid(codesToPay) = true;
 
 %now that we've paid everything, give the new portfolio to the agent, but
@@ -787,6 +795,19 @@ else
     choice = tied(1);
     if length(tied) > 1
         choice = tied(randperm(length(tied), 1));
+    end
+end
+end
+
+function entryCosts = ownEntryCosts(entryCosts, agent, uv, location, modelParameters)
+% (7 Dec 2026) what entering each livelihood at location would cost the agent
+% itself, when its parents would pay for school (schoolCostSplit); used by
+% the back-cast that decides whether a plan must save first
+if ~(isfield(modelParameters, 'parentSchoolSupport') && modelParameters.parentSchoolSupport > 0), return, end
+for layer = find(isfinite(uv.utilityDuration(:, 2)))'
+    if entryCosts(layer) > 0
+        codes = uv.utilityAccessCodesMat(:, layer, location) > 0 & ~logical(agent.accessCodesPaid(:));
+        entryCosts(layer) = schoolCostSplit(agent, codes, uv, modelParameters);
     end
 end
 end

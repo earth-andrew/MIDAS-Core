@@ -90,6 +90,15 @@ classdef Agent < handle
        lastOptions          %(Step 12, measurement) the last row of optionLog
        decisionLog          %(measurement; logDecisions) one row per decision, classified by regime (logDecision)
        moveLog              %(measurement; logMoves) one row per move: what it was expected to pay (choosePortfolio)
+       %(7 Dec 2026; parentSchoolSupport) parents who may pay for schooling (assignParents, schoolCostSplit)
+       mother               %the mother (an Agent), [] if none
+       father               %the father (an Agent), [] if none
+       motherID
+       fatherID
+       fatherCostShare      %the father's share of school costs (the mother pays the rest)
+       parentsWilling       %whether this child's parents will pay for schooling at all
+       paidForChildren      %school costs this agent has paid for its children
+       schoolPaidByParents  %school costs its parents have paid for this agent
    end
    
    events
